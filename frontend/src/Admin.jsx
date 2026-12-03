@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 // Admin page: index / corpus / query stats, and a form that fetches new papers
-// and adds them to the ChromaDB index. Talks to the /admin/* API routes, which
-// need the server's ADMIN_TOKEN in the X-Admin-Token header.
+// and adds them to the ChromaDB index. Talks to the /admin/* API routes.
+// Signing in (ADMIN_USERNAME / ADMIN_PASSWORD on the server) returns a session
+// token; only that token is kept in the browser, never the password.
 
-const TOKEN_KEY = "longread_rag_admin_token";
+const SESSION_KEY = "longread_rag_admin_session";
 const POLL_MS = 2000;
 
 const C = {
@@ -21,11 +22,23 @@ const C = {
 const MONO = "'IBM Plex Mono', monospace";
 const SANS = "'IBM Plex Sans', sans-serif";
 
+// Returns the stored session, or null if there is none or it has expired.
+function loadSession() {
+  try {
+    const session = JSON.parse(localStorage.getItem(SESSION_KEY));
+    if (session && new Date(session.expires_at) > new Date()) return session;
+  } catch {
+    // unreadable entry: treat as signed out
+  }
+  localStorage.removeItem(SESSION_KEY);
+  return null;
+}
+
 async function adminFetch(apiUrl, token, path, options = {}) {
-  const res = await fetch(`${apiUrl}${path}`, {
-    ...options,
-    headers: { "Content-Type": "application/json", "X-Admin-Token": token },
-  });
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${apiUrl}${path}`, { ...options, headers });
+  if (res.status === 204) return null;
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(body.detail || `API error ${res.status}`);
@@ -578,36 +591,60 @@ function UpdatePanel({ job, lastUpdate, onStart, starting }) {
   );
 }
 
-function Login({ onSubmit, error }) {
-  const [value, setValue] = useState("");
+function Login({ onSubmit, error, busy }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const inputStyle = {
+    background: "#020817",
+    border: `1px solid ${C.border}`,
+    borderRadius: 7,
+    color: C.text,
+    padding: "8px 12px",
+    fontSize: 14,
+    fontFamily: SANS,
+    width: "100%",
+  };
+  const labelStyle = {
+    display: "flex",
+    flexDirection: "column",
+    gap: 4,
+    fontSize: 12,
+    color: C.textMuted,
+  };
   return (
     <Panel title="ADMIN SIGN-IN">
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (value.trim()) onSubmit(value.trim());
+          onSubmit(username.trim(), password);
         }}
-        style={{ display: "flex", gap: 10 }}>
-        <input
-          type="password"
-          autoFocus
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          placeholder="Admin token (ADMIN_TOKEN on the server)"
-          aria-label="Admin token"
-          style={{
-            flex: 1,
-            background: "#020817",
-            border: `1px solid ${C.border}`,
-            borderRadius: 7,
-            color: C.text,
-            padding: "8px 12px",
-            fontSize: 14,
-            fontFamily: SANS,
-          }}
-        />
-        <Button primary type="submit" disabled={!value.trim()}>
-          Sign in
+        style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <label style={labelStyle}>
+          Username
+          <input
+            autoFocus
+            autoComplete="username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            style={inputStyle}
+          />
+        </label>
+        <label style={labelStyle}>
+          Password
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            style={inputStyle}
+          />
+        </label>
+        <Button
+          primary
+          type="submit"
+          disabled={busy || !username.trim() || !password}
+          style={{ alignSelf: "flex-end" }}>
+          {busy ? "Signing in…" : "Sign in"}
         </Button>
       </form>
       {error && (
@@ -620,9 +657,9 @@ function Login({ onSubmit, error }) {
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export default function Admin({ apiUrl }) {
-  const [token, setToken] = useState(
-    () => localStorage.getItem(TOKEN_KEY) || "",
-  );
+  const [session, setSession] = useState(loadSession);
+  const token = session?.token;
+  const [signingIn, setSigningIn] = useState(false);
   const [stats, setStats] = useState(null);
   const [job, setJob] = useState(null);
   const [error, setError] = useState(null);
@@ -637,9 +674,11 @@ export default function Admin({ apiUrl }) {
   const handleError = useCallback(
     (e) => {
       if (e.status === 401) {
-        localStorage.removeItem(TOKEN_KEY);
-        setToken("");
-        setError("That token was rejected. Check ADMIN_TOKEN on the server.");
+        localStorage.removeItem(SESSION_KEY);
+        setSession(null);
+        setStats(null);
+        setJob(null);
+        setError("Your session has expired. Please sign in again.");
       } else if (e.message.includes("fetch")) {
         setError(`Cannot reach the API at ${apiUrl}.`);
       } else {
@@ -705,17 +744,35 @@ export default function Admin({ apiUrl }) {
     }
   };
 
-  const signIn = (value) => {
-    localStorage.setItem(TOKEN_KEY, value);
-    setError(null);
-    setToken(value);
+  const signIn = async (username, password) => {
+    setSigningIn(true);
+    try {
+      const newSession = await adminFetch(apiUrl, null, "/admin/login", {
+        method: "POST",
+        body: JSON.stringify({ username, password }),
+      });
+      localStorage.setItem(SESSION_KEY, JSON.stringify(newSession));
+      setError(null);
+      setSession(newSession);
+    } catch (e) {
+      setError(
+        e.message.includes("fetch")
+          ? `Cannot reach the API at ${apiUrl}.`
+          : e.message,
+      );
+    } finally {
+      setSigningIn(false);
+    }
   };
 
-  const signOut = () => {
-    localStorage.removeItem(TOKEN_KEY);
-    setToken("");
+  const signOut = async () => {
+    // End the session on the server too; sign out locally even if that fails.
+    await call("/admin/logout", { method: "POST" }).catch(() => {});
+    localStorage.removeItem(SESSION_KEY);
+    setSession(null);
     setStats(null);
     setJob(null);
+    setError(null);
   };
 
   const containerStyle = {
@@ -729,7 +786,7 @@ export default function Admin({ apiUrl }) {
   if (!token)
     return (
       <div style={{ ...containerStyle, maxWidth: 560 }}>
-        <Login onSubmit={signIn} error={error} />
+        <Login onSubmit={signIn} error={error} busy={signingIn} />
       </div>
     );
 
@@ -753,7 +810,10 @@ export default function Admin({ apiUrl }) {
         <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: C.text }}>
           Admin
         </h1>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <span style={{ fontSize: 12, color: C.label, fontFamily: MONO }}>
+            signed in as {session.username}
+          </span>
           <Button onClick={loadStats} disabled={loading}>
             {loading ? "Refreshing…" : "Refresh"}
           </Button>

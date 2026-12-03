@@ -4,15 +4,21 @@ admin.py
 Admin endpoints: index / corpus / query stats, and an incremental corpus update
 (fetch new papers from PubMed and optionally Europe PMC, then embed only those).
 
-Every route needs the header  X-Admin-Token: <ADMIN_TOKEN>.
-If the ADMIN_TOKEN env var is not set, admin mode is disabled (503).
+Sign in with the account set by the ADMIN_USERNAME and ADMIN_PASSWORD env vars.
+If either is unset, admin mode is disabled (503). POST /admin/login returns a
+session token; every other route needs the header  Authorization: Bearer <token>.
+Sessions live in memory: they end on logout, after ADMIN_SESSION_HOURS
+(default 12) or when the server restarts.
 
 Endpoints:
+    POST /admin/login      — {username, password} -> {token, username, expires_at}
+    POST /admin/logout     — end the current session
     GET  /admin/stats      — index, corpus and query stats
     POST /admin/update     — start an update job (409 if one is already running)
     GET  /admin/update     — status and log of the current or last job
 """
 
+import asyncio
 import json
 import logging
 import math
@@ -27,7 +33,8 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 import chromadb
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
 from src import fetch, index
@@ -50,15 +57,73 @@ MAX_LOG_LINES = 300
 # ── Auth ──────────────────────────────────────────────────────────────────────
 
 
-def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
-    expected = os.getenv("ADMIN_TOKEN")
-    if not expected:
-        raise HTTPException(503, "Admin mode is disabled. Set ADMIN_TOKEN on the server to enable it.")
-    if not x_admin_token or not secrets.compare_digest(x_admin_token.encode(), expected.encode()):
-        raise HTTPException(401, "Invalid admin token")
+SESSION_TTL = timedelta(hours=float(os.getenv("ADMIN_SESSION_HOURS", "12")))
+LOGIN_FAILURE_DELAY_S = 1.0  # slows down password guessing
+
+_sessions: dict[str, dict] = {}  # token -> {"username", "expires_at"}
+_sessions_lock = threading.Lock()
+_bearer = HTTPBearer(auto_error=False)
 
 
-router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
+def _admin_account() -> tuple[str, str]:
+    username, password = os.getenv("ADMIN_USERNAME"), os.getenv("ADMIN_PASSWORD")
+    if not username or not password:
+        raise HTTPException(
+            503, "Admin mode is disabled. Set ADMIN_USERNAME and ADMIN_PASSWORD on the server to enable it."
+        )
+    return username, password
+
+
+def _same(a: str, b: str) -> bool:
+    return secrets.compare_digest(a.encode(), b.encode())
+
+
+def require_admin(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> dict:
+    _admin_account()  # 503 if admin mode is off, even for a token issued earlier
+    unauthorized = HTTPException(401, "Not signed in or session expired", headers={"WWW-Authenticate": "Bearer"})
+    if credentials is None:
+        raise unauthorized
+    with _sessions_lock:
+        session = _sessions.get(credentials.credentials)
+        if session is None or session["expires_at"] <= datetime.now(timezone.utc):
+            _sessions.pop(credentials.credentials, None)
+            raise unauthorized
+    return {**session, "token": credentials.credentials}
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(..., max_length=200)
+    password: str = Field(..., max_length=200)
+
+
+public_router = APIRouter(prefix="/admin", tags=["admin"])
+protected_router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
+
+
+@public_router.post("/login")
+async def login(req: LoginRequest):
+    username, password = _admin_account()
+    # Check both fields every time, so the response time doesn't reveal which one was wrong.
+    valid = _same(req.username, username) & _same(req.password, password)
+    if not valid:
+        logger.warning(f"Failed admin login for user {req.username!r}")
+        await asyncio.sleep(LOGIN_FAILURE_DELAY_S)
+        raise HTTPException(401, "Wrong username or password")
+
+    now = datetime.now(timezone.utc)
+    token = secrets.token_urlsafe(32)
+    with _sessions_lock:
+        for t in [t for t, s in _sessions.items() if s["expires_at"] <= now]:
+            del _sessions[t]
+        _sessions[token] = {"username": username, "expires_at": now + SESSION_TTL}
+    logger.info(f"Admin {username!r} signed in")
+    return {"token": token, "username": username, "expires_at": (now + SESSION_TTL).isoformat()}
+
+
+@protected_router.post("/logout", status_code=204)
+def logout(session: dict = Depends(require_admin)) -> None:
+    with _sessions_lock:
+        _sessions.pop(session["token"], None)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -178,7 +243,7 @@ def _query_stats(max_runs: int = 1000) -> dict:
     }
 
 
-@router.get("/stats")
+@protected_router.get("/stats")
 def admin_stats():
     return {
         "index": _index_stats(),
@@ -354,7 +419,7 @@ def _run_update(job: dict, req: UpdateRequest) -> None:
             log.removeHandler(handler)
 
 
-@router.post("/update", status_code=202)
+@protected_router.post("/update", status_code=202)
 def start_update(req: UpdateRequest):
     global _job
     with _job_lock:
@@ -377,6 +442,12 @@ def start_update(req: UpdateRequest):
         return _job
 
 
-@router.get("/update")
+@protected_router.get("/update")
 def update_status():
     return {"job": _job}
+
+
+# app.main includes this one router; protected_router keeps auth on every route but login.
+router = APIRouter()
+router.include_router(public_router)
+router.include_router(protected_router)

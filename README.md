@@ -139,11 +139,14 @@ The frontend has an admin page (header → **admin**, or `http://localhost:5173/
 index, corpus and query stats and can fetch new papers into the index without a full rebuild.
 
 ```bash
-export ADMIN_TOKEN="$(openssl rand -hex 16)"   # admin endpoints return 503 until this is set
+export ADMIN_USERNAME="admin"
+export ADMIN_PASSWORD="choose-a-long-password"   # admin endpoints return 503 until both are set
 uvicorn app.main:app --reload
 ```
 
-Sign in on the admin page with that token. **Fetch & index new papers** then:
+Sign in on the admin page with that username and password. The browser keeps only a session token,
+which expires after 12 hours (`ADMIN_SESSION_HOURS`), on sign-out, or when the server restarts.
+**Fetch & index new papers** then:
 
 1. searches PubMed for papers *added* in the look-back window (default: since the last admin update, or 30 days),
 2. skips PMIDs already in `data/raw/papers.json` and fetches the rest (optionally with PMC full text and Europe PMC),
@@ -155,11 +158,14 @@ built the index with other values, set `EMBED_MODEL`, `CHUNK_SIZE` and `CHUNK_OV
 
 | Endpoint             | Description                                 |
 | -------------------- | ------------------------------------------- |
+| `POST /admin/login`  | `{username, password}` → session token      |
+| `POST /admin/logout` | End the current session                     |
 | `GET /admin/stats`   | Index, corpus and query (MLflow) stats      |
 | `POST /admin/update` | Start an update job (409 if one is running) |
 | `GET /admin/update`  | Status and log of the current or last job   |
 
-All admin endpoints need the `X-Admin-Token` header.
+All admin endpoints except login need the header `Authorization: Bearer <token>`.
+Sessions are kept in server memory, so run the API with a single worker (the uvicorn default).
 
 ## Docker
 
