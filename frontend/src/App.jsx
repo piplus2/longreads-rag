@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
+import Admin from "./Admin.jsx";
 
 const API_URL = "http://localhost:8000";
 
@@ -275,6 +276,17 @@ export default function App() {
   const [answerVisible, setAnswerVisible] = useState(false);
   const textareaRef = useRef(null);
   const [queuePosition, setQueuePosition] = useState(null);
+  const [view, setView] = useState(() =>
+    window.location.hash === "#admin" ? "admin" : "search",
+  );
+
+  // The admin page lives at #admin so it can be bookmarked.
+  useEffect(() => {
+    const onHashChange = () =>
+      setView(window.location.hash === "#admin" ? "admin" : "search");
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
 
   // Poll queue status while loading
   useEffect(() => {
@@ -362,6 +374,8 @@ export default function App() {
         .example-btn:hover { background: #1e293b !important; color: #93c5fd !important; }
         .submit-btn:hover:not(:disabled) { background: #2563eb !important; }
         .submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .admin-btn:hover:not(:disabled) { background: #1e293b !important; color: #e2e8f0 !important; }
+        .admin-btn:disabled { opacity: 0.5; cursor: not-allowed; }
       `}</style>
 
       {/* Header */}
@@ -412,262 +426,289 @@ export default function App() {
           </div>
         </div>
 
-        <label
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            cursor: "pointer",
-            userSelect: "none",
-          }}>
-          <span
-            style={{ fontSize: 12, color: "#475569", fontFamily: "monospace" }}>
-            demo mode
-          </span>
-          <div
-            onClick={() => setDemoMode((d) => !d)}
-            style={{
-              width: 36,
-              height: 20,
-              background: demoMode ? "#3b82f6" : "#1e293b",
-              borderRadius: 10,
-              position: "relative",
-              transition: "background 0.2s",
-              cursor: "pointer",
-            }}>
-            <div
+        <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
+          {view === "search" && (
+            <label
               style={{
-                position: "absolute",
-                top: 2,
-                left: demoMode ? 18 : 2,
-                width: 16,
-                height: 16,
-                background: "white",
-                borderRadius: 8,
-                transition: "left 0.2s",
-              }}
-            />
-          </div>
-        </label>
-      </div>
-
-      <div style={{ maxWidth: 760, margin: "0 auto", padding: "40px 24px 0" }}>
-        {/* Query box */}
-        <div
-          style={{
-            background: "#0f172a",
-            border: "1px solid #1e293b",
-            borderRadius: 12,
-            padding: 16,
-            marginBottom: 16,
-            animation: "fadeIn 0.4s ease",
-          }}>
-          <textarea
-            ref={textareaRef}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={handleKey}
-            placeholder="Ask a question about long-read sequencing literature…"
-            rows={3}
-            style={{
-              width: "100%",
-              background: "transparent",
-              border: "none",
-              color: "#e2e8f0",
-              fontSize: 15,
-              resize: "none",
-              fontFamily: "'IBM Plex Sans', sans-serif",
-              lineHeight: 1.6,
-              marginBottom: 12,
-            }}
-          />
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-            }}>
-            <span
-              style={{
-                fontSize: 11,
-                color: "#334155",
-                fontFamily: "monospace",
-              }}>
-              ↵ enter to submit · shift+↵ newline
-            </span>
-            <button
-              className="submit-btn"
-              onClick={() => submit()}
-              disabled={loading || !query.trim()}
-              style={{
-                background: "#1d4ed8",
-                color: "white",
-                border: "none",
-                borderRadius: 7,
-                padding: "8px 20px",
-                fontSize: 13,
-                fontWeight: 500,
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
                 cursor: "pointer",
-                transition: "background 0.15s",
-                fontFamily: "'IBM Plex Sans', sans-serif",
+                userSelect: "none",
               }}>
-              {loading ? "Searching…" : "Ask"}
-            </button>
-          </div>
-        </div>
-
-        {/* Example queries */}
-        {!result && !loading && (
-          <div style={{ marginBottom: 32 }}>
-            <div
-              style={{
-                fontSize: 11,
-                color: "#334155",
-                fontFamily: "monospace",
-                marginBottom: 10,
-              }}>
-              EXAMPLE QUERIES
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {EXAMPLE_QUERIES.map((q, i) => (
-                <button
-                  key={i}
-                  className="example-btn"
-                  onClick={() => {
-                    setQuery(q);
-                    submit(q);
-                  }}
-                  style={{
-                    background: "#0a0f1a",
-                    border: "1px solid #1e293b",
-                    borderRadius: 7,
-                    padding: "10px 14px",
-                    color: "#64748b",
-                    fontSize: 13,
-                    textAlign: "left",
-                    cursor: "pointer",
-                    transition: "all 0.15s",
-                    fontFamily: "'IBM Plex Sans', sans-serif",
-                  }}>
-                  {q}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Loading */}
-        {loading && <Spinner />}
-
-        {/* Error */}
-        {error && (
-          <div
-            style={{
-              background: "#1c0a0a",
-              border: "1px solid #7f1d1d",
-              borderRadius: 8,
-              padding: 16,
-              color: "#fca5a5",
-              fontSize: 13,
-              fontFamily: "monospace",
-              lineHeight: 1.6,
-            }}>
-            {error}
-          </div>
-        )}
-
-        {/* Results */}
-        {result && (
-          <div>
-            {/* Query echo */}
-            <div
-              style={{
-                fontFamily: "monospace",
-                fontSize: 12,
-                color: "#475569",
-                marginBottom: 20,
-                padding: "8px 12px",
-                background: "#0a0f1a",
-                borderRadius: 6,
-                borderLeft: "3px solid #1d4ed8",
-              }}>
-              query: {result.query}
-              <span style={{ float: "right", color: "#334155" }}>
-                {result.latency_ms}ms
-              </span>
-            </div>
-
-            {/* Answer */}
-            <div
-              style={{
-                background: "#0f172a",
-                border: "1px solid #1e293b",
-                borderRadius: 10,
-                padding: "20px 22px",
-                marginBottom: 24,
-              }}>
-              <div
+              <span
                 style={{
-                  fontSize: 11,
-                  color: "#3b82f6",
-                  fontFamily: "monospace",
-                  marginBottom: 14,
-                  letterSpacing: "0.08em",
-                }}>
-                ANSWER
-              </div>
-              <AnswerBlock text={result.answer} visible={answerVisible} />
-            </div>
-
-            {/* Sources */}
-            <div>
-              <div
-                style={{
-                  fontSize: 11,
+                  fontSize: 12,
                   color: "#475569",
                   fontFamily: "monospace",
-                  marginBottom: 12,
-                  letterSpacing: "0.08em",
                 }}>
-                SOURCES — {result.sources.length} retrieved
-              </div>
+                demo mode
+              </span>
               <div
-                style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {result.sources.map((s, i) => (
-                  <SourceCard
-                    key={s.pmid}
-                    source={s}
-                    index={i}
-                    visible={sourcesVisible}
-                  />
+                onClick={() => setDemoMode((d) => !d)}
+                style={{
+                  width: 36,
+                  height: 20,
+                  background: demoMode ? "#3b82f6" : "#1e293b",
+                  borderRadius: 10,
+                  position: "relative",
+                  transition: "background 0.2s",
+                  cursor: "pointer",
+                }}>
+                <div
+                  style={{
+                    position: "absolute",
+                    top: 2,
+                    left: demoMode ? 18 : 2,
+                    width: 16,
+                    height: 16,
+                    background: "white",
+                    borderRadius: 8,
+                    transition: "left 0.2s",
+                  }}
+                />
+              </div>
+            </label>
+          )}
+          <a
+            href={view === "admin" ? "#" : "#admin"}
+            className="admin-btn"
+            style={{
+              fontSize: 12,
+              color: "#94a3b8",
+              fontFamily: "monospace",
+              textDecoration: "none",
+              border: "1px solid #1e293b",
+              borderRadius: 6,
+              padding: "4px 10px",
+            }}>
+            {view === "admin" ? "← search" : "admin"}
+          </a>
+        </div>
+      </div>
+
+      {view === "admin" ? (
+        <Admin apiUrl={API_URL} />
+      ) : (
+        <div
+          style={{ maxWidth: 760, margin: "0 auto", padding: "40px 24px 0" }}>
+          {/* Query box */}
+          <div
+            style={{
+              background: "#0f172a",
+              border: "1px solid #1e293b",
+              borderRadius: 12,
+              padding: 16,
+              marginBottom: 16,
+              animation: "fadeIn 0.4s ease",
+            }}>
+            <textarea
+              ref={textareaRef}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={handleKey}
+              placeholder="Ask a question about long-read sequencing literature…"
+              rows={3}
+              style={{
+                width: "100%",
+                background: "transparent",
+                border: "none",
+                color: "#e2e8f0",
+                fontSize: 15,
+                resize: "none",
+                fontFamily: "'IBM Plex Sans', sans-serif",
+                lineHeight: 1.6,
+                marginBottom: 12,
+              }}
+            />
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}>
+              <span
+                style={{
+                  fontSize: 11,
+                  color: "#334155",
+                  fontFamily: "monospace",
+                }}>
+                ↵ enter to submit · shift+↵ newline
+              </span>
+              <button
+                className="submit-btn"
+                onClick={() => submit()}
+                disabled={loading || !query.trim()}
+                style={{
+                  background: "#1d4ed8",
+                  color: "white",
+                  border: "none",
+                  borderRadius: 7,
+                  padding: "8px 20px",
+                  fontSize: 13,
+                  fontWeight: 500,
+                  cursor: "pointer",
+                  transition: "background 0.15s",
+                  fontFamily: "'IBM Plex Sans', sans-serif",
+                }}>
+                {loading ? "Searching…" : "Ask"}
+              </button>
+            </div>
+          </div>
+
+          {/* Example queries */}
+          {!result && !loading && (
+            <div style={{ marginBottom: 32 }}>
+              <div
+                style={{
+                  fontSize: 11,
+                  color: "#334155",
+                  fontFamily: "monospace",
+                  marginBottom: 10,
+                }}>
+                EXAMPLE QUERIES
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {EXAMPLE_QUERIES.map((q, i) => (
+                  <button
+                    key={i}
+                    className="example-btn"
+                    onClick={() => {
+                      setQuery(q);
+                      submit(q);
+                    }}
+                    style={{
+                      background: "#0a0f1a",
+                      border: "1px solid #1e293b",
+                      borderRadius: 7,
+                      padding: "10px 14px",
+                      color: "#64748b",
+                      fontSize: 13,
+                      textAlign: "left",
+                      cursor: "pointer",
+                      transition: "all 0.15s",
+                      fontFamily: "'IBM Plex Sans', sans-serif",
+                    }}>
+                    {q}
+                  </button>
                 ))}
               </div>
             </div>
+          )}
 
-            {/* New query */}
-            <button
-              onClick={() => {
-                setResult(null);
-                setQuery("");
-                setTimeout(() => textareaRef.current?.focus(), 100);
-              }}
+          {/* Loading */}
+          {loading && <Spinner />}
+
+          {/* Error */}
+          {error && (
+            <div
               style={{
-                marginTop: 28,
-                background: "transparent",
-                border: "1px solid #1e293b",
-                borderRadius: 7,
-                padding: "9px 18px",
-                color: "#475569",
+                background: "#1c0a0a",
+                border: "1px solid #7f1d1d",
+                borderRadius: 8,
+                padding: 16,
+                color: "#fca5a5",
                 fontSize: 13,
-                cursor: "pointer",
-                fontFamily: "'IBM Plex Sans', sans-serif",
-                transition: "all 0.15s",
+                fontFamily: "monospace",
+                lineHeight: 1.6,
               }}>
-              ← New query
-            </button>
-          </div>
-        )}
-      </div>
+              {error}
+            </div>
+          )}
+
+          {/* Results */}
+          {result && (
+            <div>
+              {/* Query echo */}
+              <div
+                style={{
+                  fontFamily: "monospace",
+                  fontSize: 12,
+                  color: "#475569",
+                  marginBottom: 20,
+                  padding: "8px 12px",
+                  background: "#0a0f1a",
+                  borderRadius: 6,
+                  borderLeft: "3px solid #1d4ed8",
+                }}>
+                query: {result.query}
+                <span style={{ float: "right", color: "#334155" }}>
+                  {result.latency_ms}ms
+                </span>
+              </div>
+
+              {/* Answer */}
+              <div
+                style={{
+                  background: "#0f172a",
+                  border: "1px solid #1e293b",
+                  borderRadius: 10,
+                  padding: "20px 22px",
+                  marginBottom: 24,
+                }}>
+                <div
+                  style={{
+                    fontSize: 11,
+                    color: "#3b82f6",
+                    fontFamily: "monospace",
+                    marginBottom: 14,
+                    letterSpacing: "0.08em",
+                  }}>
+                  ANSWER
+                </div>
+                <AnswerBlock text={result.answer} visible={answerVisible} />
+              </div>
+
+              {/* Sources */}
+              <div>
+                <div
+                  style={{
+                    fontSize: 11,
+                    color: "#475569",
+                    fontFamily: "monospace",
+                    marginBottom: 12,
+                    letterSpacing: "0.08em",
+                  }}>
+                  SOURCES — {result.sources.length} retrieved
+                </div>
+                <div
+                  style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  {result.sources.map((s, i) => (
+                    <SourceCard
+                      key={s.pmid}
+                      source={s}
+                      index={i}
+                      visible={sourcesVisible}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              {/* New query */}
+              <button
+                onClick={() => {
+                  setResult(null);
+                  setQuery("");
+                  setTimeout(() => textareaRef.current?.focus(), 100);
+                }}
+                style={{
+                  marginTop: 28,
+                  background: "transparent",
+                  border: "1px solid #1e293b",
+                  borderRadius: 7,
+                  padding: "9px 18px",
+                  color: "#475569",
+                  fontSize: 13,
+                  cursor: "pointer",
+                  fontFamily: "'IBM Plex Sans', sans-serif",
+                  transition: "all 0.15s",
+                }}>
+                ← New query
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

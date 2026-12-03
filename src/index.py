@@ -120,20 +120,32 @@ def get_collection(model_name: str, reset: bool = False, device: str = "cpu"):
     return collection
 
 
+def chunk_ids(metadatas: list[dict]) -> list[str]:
+    """
+    IDs for the chunks of a full build_chunks() run: "<pmid>_<position in the run>".
+    Papers appended to papers.json keep earlier IDs stable, so incremental
+    updates and full re-index runs produce the same IDs.
+    """
+    return [f"{meta['pmid']}_{idx}" for idx, meta in enumerate(metadatas)]
+
+
 def upsert_chunks(
     collection,
     texts: list[str],
     metadatas: list[dict],
     batch_size: int = 256,
+    ids: list[str] | None = None,
 ) -> int:
     """
     Upsert chunks into ChromaDB in batches.
     Upsert = insert if new, update if exists — safe to re-run.
+    Pass ids when upserting a subset of a build_chunks() run (see chunk_ids).
     Returns number of new chunks added.
     """
     existing_count = collection.count()
 
-    ids = [f"{meta['pmid']}_{idx}" for idx, meta in enumerate(metadatas)]
+    if ids is None:
+        ids = chunk_ids(metadatas)
 
     for i in range(0, len(texts), batch_size):
         batch_texts = texts[i : i + batch_size]

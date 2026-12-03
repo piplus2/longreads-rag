@@ -21,7 +21,7 @@ src/index.py        ← chunk → embed (BAAI/bge-small-en-v1.5) → ChromaDB co
 src/rag.py          ← retrieve top-k chunks → build prompt → LLM answer
          │
          ▼
-app/main.py         ← FastAPI: POST /ask  GET /health  GET /stats
+app/main.py         ← FastAPI: POST /ask  GET /health  GET /stats  /admin/*
          │           ← MLflow tracks every query + latency
          ▼
 frontend/           ← React/Vite UI (dark theme, demo mode, animated sources)
@@ -133,6 +133,34 @@ npm install
 npm run dev   # http://localhost:5173
 ```
 
+## Admin mode
+
+The frontend has an admin page (header → **admin**, or `http://localhost:5173/#admin`) that shows
+index, corpus and query stats and can fetch new papers into the index without a full rebuild.
+
+```bash
+export ADMIN_TOKEN="$(openssl rand -hex 16)"   # admin endpoints return 503 until this is set
+uvicorn app.main:app --reload
+```
+
+Sign in on the admin page with that token. **Fetch & index new papers** then:
+
+1. searches PubMed for papers *added* in the look-back window (default: since the last admin update, or 30 days),
+2. skips PMIDs already in `data/raw/papers.json` and fetches the rest (optionally with PMC full text and Europe PMC),
+3. appends them to `papers.json`, embeds only their chunks into ChromaDB and logs the run to MLflow.
+
+Chunk IDs match what `python -m src.index` would produce, so a later full re-index doesn't create duplicates.
+The update uses `BAAI/bge-small-en-v1.5` with chunk size 2000 and overlap 150 (the `src.index` defaults). If you
+built the index with other values, set `EMBED_MODEL`, `CHUNK_SIZE` and `CHUNK_OVERLAP` to match.
+
+| Endpoint             | Description                                 |
+| -------------------- | ------------------------------------------- |
+| `GET /admin/stats`   | Index, corpus and query (MLflow) stats      |
+| `POST /admin/update` | Start an update job (409 if one is running) |
+| `GET /admin/update`  | Status and log of the current or last job   |
+
+All admin endpoints need the `X-Admin-Token` header.
+
 ## Docker
 
 ```bash
@@ -176,9 +204,12 @@ longread_rag/
 │   ├── index.py        # Chunking, embedding, ChromaDB
 │   └── rag.py          # Retrieval + generation pipeline
 ├── app/
-│   └── main.py         # FastAPI endpoints
+│   ├── main.py         # FastAPI endpoints
+│   └── admin.py        # Admin stats + incremental corpus update
 ├── frontend/
-│   └── src/App.jsx     # React/Vite UI
+│   └── src/
+│       ├── App.jsx     # React/Vite UI
+│       └── Admin.jsx   # Admin page
 ├── data/
 │   ├── raw/            # papers.json (gitignored)
 │   └── chromadb/       # ChromaDB collection (gitignored)

@@ -10,6 +10,7 @@ Endpoints:
     POST /ask          — ask a question, get answer + sources
     GET  /health       — health check
     GET  /stats        — index stats
+    /admin/*           — admin stats and corpus updates (see app/admin.py)
 """
 
 import asyncio
@@ -24,6 +25,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from app.admin import router as admin_router
 from src.rag import LongReadRAG, RAGResponse
 
 logging.basicConfig(level=logging.INFO)
@@ -41,6 +43,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(admin_router)
 
 MLFLOW_EXPERIMENT = "longread_rag_queries"
 request_queue = asyncio.Queue()

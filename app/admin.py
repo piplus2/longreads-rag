@@ -1,0 +1,382 @@
+"""
+admin.py
+--------
+Admin endpoints: index / corpus / query stats, and an incremental corpus update
+(fetch new papers from PubMed and optionally Europe PMC, then embed only those).
+
+Every route needs the header  X-Admin-Token: <ADMIN_TOKEN>.
+If the ADMIN_TOKEN env var is not set, admin mode is disabled (503).
+
+Endpoints:
+    GET  /admin/stats      — index, corpus and query stats
+    POST /admin/update     — start an update job (409 if one is already running)
+    GET  /admin/update     — status and log of the current or last job
+"""
+
+import json
+import logging
+import math
+import os
+import re
+import secrets
+import statistics
+import threading
+import uuid
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
+from typing import Literal
+
+import chromadb
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel, Field
+
+from src import fetch, index
+
+logger = logging.getLogger(__name__)
+
+PAPERS_PATH = fetch.RAW_DIR / "papers.json"
+STATE_PATH = fetch.RAW_DIR / "update_state.json"
+QUERY_EXPERIMENT = "longread_rag_queries"
+
+# Must match the settings the index was built with (src.index CLI defaults).
+EMBED_MODEL = os.getenv("EMBED_MODEL", "BAAI/bge-small-en-v1.5")
+CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "2000"))
+CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "150"))
+
+DEFAULT_LOOKBACK_DAYS = 30  # used when there is no previous update on record
+MAX_LOG_LINES = 300
+
+
+# ── Auth ──────────────────────────────────────────────────────────────────────
+
+
+def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
+    expected = os.getenv("ADMIN_TOKEN")
+    if not expected:
+        raise HTTPException(503, "Admin mode is disabled. Set ADMIN_TOKEN on the server to enable it.")
+    if not x_admin_token or not secrets.compare_digest(x_admin_token.encode(), expected.encode()):
+        raise HTTPException(401, "Invalid admin token")
+
+
+router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+
+def _load_json(path, default):
+    if not path.exists():
+        return default
+    with open(path) as f:
+        return json.load(f)
+
+
+def _save_json_atomic(data, path) -> None:
+    """Write to a temp file first so a crash never leaves a half-written file."""
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, path)
+
+
+def _iso(ts: float | None) -> str | None:
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat() if ts else None
+
+
+def _year(value) -> str:
+    """PubMed years can be "2023" or a MedlineDate like "2023 Jan-Feb"."""
+    match = re.search(r"\d{4}", str(value or ""))
+    return match.group(0) if match else "unknown"
+
+
+# ── Stats ─────────────────────────────────────────────────────────────────────
+
+# Reading every chunk's metadata is slow on a large index, so the summary is
+# cached until the chunk count changes.
+_index_stats_cache: dict = {"count": None, "stats": None}
+_index_stats_lock = threading.Lock()
+
+
+def _index_stats() -> dict:
+    try:
+        client = chromadb.PersistentClient(path=str(index.CHROMA_DIR))
+        collection = client.get_collection(index.COLLECTION_NAME)
+    except Exception:
+        return {"ready": False, "n_chunks": 0, "n_papers": 0, "n_full_text": 0, "by_source": {}, "by_year": {}}
+
+    with _index_stats_lock:
+        count = collection.count()
+        if _index_stats_cache["count"] == count:
+            return _index_stats_cache["stats"]
+
+        papers: dict[str, dict] = {}
+        page = 5000
+        for offset in range(0, count, page):
+            batch = collection.get(include=["metadatas"], limit=page, offset=offset)
+            for meta in batch["metadatas"]:
+                papers.setdefault(meta["pmid"], meta)
+
+        stats = {
+            "ready": True,
+            "n_chunks": count,
+            "n_papers": len(papers),
+            # has_full is stored as a bool, but tolerate the string form too
+            "n_full_text": sum(1 for m in papers.values() if str(m.get("has_full")) == "True"),
+            "by_source": dict(Counter(m.get("source", "unknown") for m in papers.values()).most_common()),
+            "by_year": dict(sorted(Counter(_year(m.get("year")) for m in papers.values()).items())),
+        }
+        _index_stats_cache.update(count=count, stats=stats)
+        return stats
+
+
+def _corpus_stats() -> dict:
+    if not PAPERS_PATH.exists():
+        return {"n_papers": 0, "path": str(PAPERS_PATH), "modified_at": None, "size_bytes": 0}
+    st = PAPERS_PATH.stat()
+    return {
+        "n_papers": len(_load_json(PAPERS_PATH, [])),
+        "path": str(PAPERS_PATH),
+        "modified_at": _iso(st.st_mtime),
+        "size_bytes": st.st_size,
+    }
+
+
+def _query_stats(max_runs: int = 1000) -> dict:
+    """Summarise the most recent /ask runs logged to MLflow."""
+    try:
+        import mlflow
+
+        runs = mlflow.search_runs(
+            experiment_names=[QUERY_EXPERIMENT],
+            max_results=max_runs,
+            order_by=["attributes.start_time DESC"],
+        )
+    except Exception as e:
+        logger.warning(f"Could not read query runs from MLflow: {e}")
+        return {"available": False}
+
+    if runs.empty or "metrics.latency_ms" not in runs:
+        return {"available": True, "n_queries": 0, "n_last_24h": 0, "recent": []}
+
+    latencies = [float(x) for x in runs["metrics.latency_ms"].dropna()]
+    starts = [t.to_pydatetime() for t in runs["start_time"]]
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+    queries = runs["params.query"] if "params.query" in runs else [None] * len(runs)
+
+    return {
+        "available": True,
+        "n_queries": len(runs),
+        "capped": len(runs) >= max_runs,
+        "n_last_24h": sum(1 for t in starts if t >= cutoff),
+        "median_latency_ms": round(statistics.median(latencies), 1) if latencies else None,
+        # nearest-rank percentile: the smallest latency >= 95% of all latencies
+        "p95_latency_ms": round(sorted(latencies)[math.ceil(0.95 * len(latencies)) - 1], 1) if latencies else None,
+        "recent": [
+            {"query": q, "latency_ms": None if lat != lat else round(float(lat), 1), "time": t.isoformat()}
+            for q, lat, t in list(zip(queries, runs["metrics.latency_ms"], starts))[:10]
+        ],
+    }
+
+
+@router.get("/stats")
+def admin_stats():
+    return {
+        "index": _index_stats(),
+        "corpus": _corpus_stats(),
+        "last_update": _load_json(STATE_PATH, None),
+        "queries": _query_stats(),
+        "settings": {"embed_model": EMBED_MODEL, "chunk_size": CHUNK_SIZE, "chunk_overlap": CHUNK_OVERLAP},
+    }
+
+
+# ── Update job ────────────────────────────────────────────────────────────────
+
+
+class UpdateRequest(BaseModel):
+    days_back: int | None = Field(
+        None, ge=1, le=3650, description="Look back this many days. Default: since the last update, or 30 days."
+    )
+    max_results: int = Field(500, ge=1, le=5000)
+    fetch_full: bool = True
+    include_europe_pmc: bool = False
+    device: Literal["cpu", "cuda"] = "cpu"
+
+
+_job: dict | None = None
+_job_lock = threading.Lock()
+
+
+class _JobLogHandler(logging.Handler):
+    """Copies fetch/index log lines into the job so the UI can show progress."""
+
+    def __init__(self, job: dict):
+        super().__init__(level=logging.INFO)
+        self.job = job
+
+    def emit(self, record: logging.LogRecord) -> None:
+        line = f"{datetime.now():%H:%M:%S} {record.levelname:<7} {record.getMessage()}"
+        self.job["log"] = (self.job["log"] + [line])[-MAX_LOG_LINES:]
+
+
+def _lookback_start(req: UpdateRequest) -> date:
+    today = date.today()
+    if req.days_back:
+        return today - timedelta(days=req.days_back)
+    state = _load_json(STATE_PATH, None)
+    if state and state.get("finished_at"):
+        # One day of overlap; papers we already have are skipped anyway.
+        return datetime.fromisoformat(state["finished_at"]).date() - timedelta(days=1)
+    return today - timedelta(days=DEFAULT_LOOKBACK_DAYS)
+
+
+def _fetch_new_papers(job: dict, req: UpdateRequest, since: date, known_ids: set[str]) -> list[dict]:
+    today = date.today()
+
+    job["phase"] = "Searching PubMed"
+    # edat = date the record was added to PubMed, so this finds papers new to PubMed.
+    pmids = fetch.search_pubmed(
+        fetch.PUBMED_QUERY,
+        req.max_results,
+        datetype="edat",
+        mindate=f"{since:%Y/%m/%d}",
+        maxdate=f"{today:%Y/%m/%d}",
+    ) or []
+    new_pmids = [p for p in pmids if p not in known_ids]
+    job["result"]["n_found"] = len(pmids)
+    logger.info(f"{len(new_pmids)} of {len(pmids)} PubMed hits are not in the corpus yet")
+
+    new_papers: list[dict] = []
+    if new_pmids:
+        job["phase"] = "Fetching abstracts"
+        new_papers = fetch.fetch_abstracts(new_pmids)
+        if req.fetch_full:
+            job["phase"] = "Fetching full text"
+            new_papers = fetch.fetch_full_text(new_papers)
+
+    if req.include_europe_pmc:
+        job["phase"] = "Fetching Europe PMC"
+        epmc = fetch.fetch_europe_pmc(
+            query=f"({fetch.EUROPE_PMC_QUERY}) AND FIRST_PDATE:[{since:%Y-%m-%d} TO {today:%Y-%m-%d}]",
+            max_results=req.max_results,
+        )
+        seen = known_ids | {p["pmid"] for p in new_papers}
+        for paper in epmc:
+            if paper["pmid"] not in seen:
+                new_papers.append(paper)
+                seen.add(paper["pmid"])
+
+    return new_papers
+
+
+def _index_new_papers(job: dict, req: UpdateRequest, all_papers: list[dict], new_ids: set[str]) -> int:
+    job["phase"] = "Embedding and indexing"
+    # Chunk the whole corpus so chunk IDs match a full `python -m src.index` run,
+    # then embed only the chunks that belong to the new papers.
+    texts, metadatas = index.build_chunks(all_papers, CHUNK_SIZE, CHUNK_OVERLAP)
+    ids = index.chunk_ids(metadatas)
+    keep = [i for i, meta in enumerate(metadatas) if meta["pmid"] in new_ids]
+
+    collection = index.get_collection(EMBED_MODEL, reset=False, device=req.device)
+    added = index.upsert_chunks(
+        collection,
+        [texts[i] for i in keep],
+        [metadatas[i] for i in keep],
+        ids=[ids[i] for i in keep],
+    )
+    job["result"]["total_chunks"] = collection.count()
+    return added
+
+
+def _log_to_mlflow(job: dict) -> None:
+    """Log the update as an indexing run. Uses MlflowClient so it can't clash with /ask runs."""
+    try:
+        from mlflow.tracking import MlflowClient
+
+        client = MlflowClient()
+        experiment = client.get_experiment_by_name(index.MLFLOW_EXPERIMENT)
+        exp_id = experiment.experiment_id if experiment else client.create_experiment(index.MLFLOW_EXPERIMENT)
+        run = client.create_run(exp_id, tags={"mlflow.runName": f"admin-update-{job['id']}"})
+        params = {**job["params"], "model_name": EMBED_MODEL, "chunk_size": CHUNK_SIZE,
+                  "chunk_overlap": CHUNK_OVERLAP, "backend": "chromadb", "trigger": "admin"}
+        for key, value in params.items():
+            client.log_param(run.info.run_id, key, value)
+        for key, value in job["result"].items():
+            if value is not None:
+                client.log_metric(run.info.run_id, key, value)
+        client.set_terminated(run.info.run_id)
+    except Exception as e:
+        logger.warning(f"Could not log update to MLflow: {e}")
+
+
+def _run_update(job: dict, req: UpdateRequest) -> None:
+    handler = _JobLogHandler(job)
+    watched = [logging.getLogger(name) for name in ("src.fetch", "src.index", __name__)]
+    for log in watched:
+        log.addHandler(handler)
+
+    try:
+        job["status"] = "running"
+        if not os.getenv("ENTREZ_EMAIL"):
+            logger.warning("ENTREZ_EMAIL is not set; NCBI asks for a contact email on every request")
+
+        since = _lookback_start(req)
+        job["params"]["since"] = since.isoformat()
+        logger.info(f"Looking for papers added since {since}")
+
+        papers = _load_json(PAPERS_PATH, [])
+        new_papers = _fetch_new_papers(job, req, since, {p["pmid"] for p in papers})
+        job["result"]["n_new_papers"] = len(new_papers)
+
+        if new_papers:
+            job["phase"] = "Saving corpus"
+            papers.extend(new_papers)  # append, so existing chunk IDs stay the same
+            _save_json_atomic(papers, PAPERS_PATH)
+            logger.info(f"Corpus now has {len(papers)} papers")
+
+            job["result"]["n_chunks_added"] = _index_new_papers(job, req, papers, {p["pmid"] for p in new_papers})
+        else:
+            logger.info("No new papers found; index unchanged")
+
+        job["status"] = "succeeded"
+        job["phase"] = "Done"
+    except Exception as e:
+        logger.exception("Update failed")
+        job["status"] = "failed"
+        job["error"] = str(e)
+    finally:
+        job["finished_at"] = datetime.now(timezone.utc).isoformat()
+        if job["status"] == "succeeded":
+            _save_json_atomic(
+                {key: job[key] for key in ("id", "started_at", "finished_at", "params", "result")}, STATE_PATH
+            )
+            _log_to_mlflow(job)
+        for log in watched:
+            log.removeHandler(handler)
+
+
+@router.post("/update", status_code=202)
+def start_update(req: UpdateRequest):
+    global _job
+    with _job_lock:
+        if _job and _job["status"] in ("queued", "running"):
+            raise HTTPException(409, "An update is already running")
+        _job = {
+            "id": uuid.uuid4().hex[:8],
+            "status": "queued",
+            "phase": "Starting",
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "finished_at": None,
+            # All keys exist up front: the job thread only updates values, so
+            # GET /admin/update can serialise the dict while the job runs.
+            "params": {**req.model_dump(), "since": None},
+            "result": {"n_found": 0, "n_new_papers": 0, "n_chunks_added": 0, "total_chunks": None},
+            "error": None,
+            "log": [],
+        }
+        threading.Thread(target=_run_update, args=(_job, req), daemon=True, name="admin-update").start()
+        return _job
+
+
+@router.get("/update")
+def update_status():
+    return {"job": _job}

@@ -33,6 +33,8 @@ PUBMED_QUERY = (
     '("High-Throughput Nucleotide Sequencing"[MeSH])'
 )
 
+EUROPE_PMC_QUERY = "long read sequencing OR nanopore OR PacBio HiFi"
+
 RAW_DIR = Path("data/raw")
 RAW_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -40,10 +42,14 @@ RAW_DIR.mkdir(parents=True, exist_ok=True)
 # ── PubMed: fetch abstracts ───────────────────────────────────────────────────
 
 
-def search_pubmed(query: str, max_results: int = 3000) -> list[str] | None:
-    """Return list of PubMed IDs matching query."""
+def search_pubmed(query: str, max_results: int = 3000, **search_kwargs) -> list[str] | None:
+    """Return list of PubMed IDs matching query.
+
+    Extra keyword arguments go straight to Entrez.esearch, e.g. date filters
+    (datetype="edat", mindate="2024/01/01", maxdate="2024/12/31").
+    """
     logger.info(f"Searching PubMed for: {query[:80]}...")
-    with Entrez.esearch(db="pubmed", term=query, retmax=max_results, usehistory="y") as handle:
+    with Entrez.esearch(db="pubmed", term=query, retmax=max_results, usehistory="y", **search_kwargs) as handle:
         record = Entrez.read(handle)
     if not record:
         logger.warning("No records found in PubMed search.")
@@ -322,7 +328,7 @@ def main(query: str, max_results: int, fetch_full: bool, include_europe_pmc: boo
 
     if include_europe_pmc:
         epmc_papers = fetch_europe_pmc(
-            query="long read sequencing OR nanopore OR PacBio HiFi",
+            query=EUROPE_PMC_QUERY,
             max_results=1000,
         )
         existing_ids = {p["pmid"] for p in papers}
