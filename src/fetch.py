@@ -128,23 +128,34 @@ def fetch_europe_pmc(
     return papers
 
 
+BIORXIV_KEYWORDS = ("long-read", "long read", "nanopore", "pacbio", "smrt sequencing")
+
+
 def fetch_biorxiv(
-    query: str = "long-read sequencing",
+    keywords: tuple[str, ...] = BIORXIV_KEYWORDS,
     start_date: str = "2020-01-01",
     end_date: str = "2025-04-01",
     max_results: int = 1000,
 ) -> list[dict]:
+    """
+    Fetch bioRxiv preprints whose title or abstract contains any of the keywords.
+
+    The bioRxiv API has no text search: it lists every preprint posted in the
+    date range, up to 100 per request, so filtering happens here. A long date
+    range means many requests; keep it short for regular updates.
+    """
     import requests
 
-    logger.info(f"Fetching bioRxiv preprints for: {query}")
-    papers = []
+    keywords = tuple(k.lower() for k in keywords)
+    logger.info(f"Fetching bioRxiv preprints {start_date}..{end_date} matching: {', '.join(keywords)}")
+    papers: dict[str, dict] = {}  # by DOI: the API lists each version, later ones replace earlier
     cursor = 0
 
     while len(papers) < max_results:
-        url = f"https://api.biorxiv.org/details/biorxiv/{query}/{start_date}/{end_date}"
+        url = f"https://api.biorxiv.org/details/biorxiv/{start_date}/{end_date}/{cursor}"
         try:
-            resp = requests.get(url, timeout=10).json()
-            resp.raise_for_statue()
+            resp = requests.get(url, timeout=10)
+            resp.raise_for_status()
             data = resp.json()
         except Exception as e:
             logger.warning(f"bioRxiv request failed: {e}")
@@ -156,34 +167,33 @@ def fetch_biorxiv(
 
         for item in collection:
             abstract = item.get("abstract", "").strip()
-            if not abstract:
+            text = f"{item.get('title', '')} {abstract}".lower()
+            if not abstract or not any(k in text for k in keywords):
                 continue
 
-            papers.append(
-                {
-                    "pmid": f"biorxiv_{item['doi'].replace('/', '_')}",
-                    "pmc_id": None,
-                    "title": item.get("title", ""),
-                    "abstract": abstract,
-                    "full_text": None,
-                    "authors": [a.strip() for a in item.get("authors", "").split(";")],
-                    "year": item.get("date", "")[:4],
-                    "source": "biorxiv",
-                    "has_full_text": False,
-                }
-            )
+            papers[item["doi"]] = {
+                "pmid": f"biorxiv_{item['doi'].replace('/', '_')}",
+                "pmc_id": None,
+                "title": item.get("title", ""),
+                "abstract": abstract,
+                "full_text": None,
+                "authors": [a.strip() for a in item.get("authors", "").split(";")],
+                "year": item.get("date", "")[:4],
+                "source": "biorxiv",
+                "has_full_text": False,
+            }
 
-        total = data.get("messages", [{}])[0].get("count", 0)
-        logger.info(f"  cursor={cursor}, collected so far={len(papers)}, total in range={total}")
-
-        cursor += 100
+        # "count" is the size of this page; "total" (a string) covers the whole range
+        total = int(data.get("messages", [{}])[0].get("total", 0))
+        cursor += len(collection)
+        logger.info(f"  scanned {cursor}/{total} preprints, {len(papers)} matched")
         if cursor >= total:
             break
 
         time.sleep(0.5)
 
     logger.info(f"Retrieved {len(papers)} bioRxiv preprints")
-    return papers
+    return list(papers.values())[:max_results]
 
 
 def fetch_abstracts(pmids: list[str], batch_size: int = 200) -> list[dict]:

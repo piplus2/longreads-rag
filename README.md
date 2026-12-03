@@ -64,8 +64,8 @@ npm create vite@latest frontend -- --template react
 cd frontend && npm install && npm run dev
 # Open http://localhost:5173
 
-# 9. View MLflow experiments
-mlflow ui
+# 9. View MLflow experiments (MLflow 3.x needs the opt-in to read ./mlruns)
+MLFLOW_ALLOW_FILE_STORE=true mlflow ui
 # Open http://localhost:5000
 ```
 
@@ -184,8 +184,12 @@ Every indexing run and every query is logged to MLflow:
 | Query    | query text, top_k                   | latency_ms, n_sources                                       |
 
 ```bash
-mlflow ui   # http://localhost:5000
+MLFLOW_ALLOW_FILE_STORE=true mlflow ui   # http://localhost:5000
 ```
+
+MLflow 3.x has put the `./mlruns` file store in maintenance mode. The API and `src.index` opt in to it
+automatically; to move to SQLite instead, run `mlflow migrate-filestore` and set
+`MLFLOW_TRACKING_URI=sqlite:///mlflow.db`.
 
 ## Corpus sources
 

@@ -9,6 +9,7 @@ Usage:
     python -m src.index --model BAAI/bge-small-en-v1.5 --chunk_size 400
 """
 
+import os
 import json
 import logging
 import argparse
@@ -25,6 +26,11 @@ logger = logging.getLogger(__name__)
 RAW_DIR = Path("data/raw")
 CHROMA_DIR = Path("data/chromadb")
 CHROMA_DIR.mkdir(parents=True, exist_ok=True)
+
+# MLflow >= 3.x refuses the ./mlruns file store unless this opt-in is set.
+# Keep using it by default (existing runs stay readable); setting the variable
+# or MLFLOW_TRACKING_URI (e.g. sqlite:///mlflow.db) yourself takes precedence.
+os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
 
 COLLECTION_NAME = "longread_papers"
 MLFLOW_EXPERIMENT = "longread_rag_indexing"

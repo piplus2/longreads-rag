@@ -102,7 +102,8 @@ class LongReadRAG:
                     title=meta["title"],
                     year=meta["year"],
                     authors=meta["authors"],
-                    has_full=meta["has_full"] == "True",
+                    # stored as a bool; accept the string form from older indexes too
+                    has_full=str(meta.get("has_full")) == "True",
                 )
             )
         return chunks

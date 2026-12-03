@@ -15,6 +15,7 @@ Endpoints:
 
 import asyncio
 import logging
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
@@ -27,6 +28,11 @@ from pydantic import BaseModel, Field
 
 from app.admin import router as admin_router
 from src.rag import LongReadRAG, RAGResponse
+
+# MLflow >= 3.x refuses the ./mlruns file store unless this opt-in is set.
+# Keep using it by default (existing runs stay readable); setting the variable
+# or MLFLOW_TRACKING_URI (e.g. sqlite:///mlflow.db) yourself takes precedence.
+os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
