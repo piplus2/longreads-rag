@@ -177,8 +177,20 @@ docker run -p 8000:8000 \
   --network host \
   -v $(pwd)/data:/app/data \
   -e OLLAMA_HOST=http://172.17.0.1:11434 \
+  --env-file .env \
   longread-rag
 ```
+
+`.env` holds the secrets for the admin page and stays out of the image (it is in `.dockerignore`):
+
+```bash
+ADMIN_PASSWORD=choose-a-long-password
+ENTREZ_EMAIL=your@email.com
+# Optional: ADMIN_USERNAME (default admin), ADMIN_SESSION_HOURS (default 12)
+```
+
+The image also sets `EMBED_MODEL`, `CHUNK_SIZE` and `CHUNK_OVERLAP` to the `src.index` defaults; override them
+with `-e` if your index was built differently.
 
 ## Experiment tracking
 
