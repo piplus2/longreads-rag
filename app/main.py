@@ -43,9 +43,13 @@ app = FastAPI(
     version="0.1.0",
 )
 
+# Browser origins allowed to call the API, comma-separated. Not needed when a
+# reverse proxy serves the frontend and the API from the same origin.
+CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=CORS_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )

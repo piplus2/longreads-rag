@@ -167,6 +167,44 @@ built the index with other values, set `EMBED_MODEL`, `CHUNK_SIZE` and `CHUNK_OV
 All admin endpoints except login need the header `Authorization: Bearer <token>`.
 Sessions are kept in server memory, so run the API with a single worker (the uvicorn default).
 
+## Deploying behind a reverse proxy
+
+Serve the built frontend and the API from one domain, with nginx forwarding `/api/` to the API. The browser then
+talks to a single origin, so CORS doesn't come into it.
+
+```bash
+# Frontend: VITE_API_URL is read at build time
+cd frontend && VITE_API_URL=/api npm run build      # output in frontend/dist
+
+# API: --chdir so app.main and data/ are found; one worker (admin sessions and
+# update jobs are kept in memory, per process)
+.venv/bin/gunicorn --chdir /path/to/longreads-rag --workers 1 \
+  --worker-class uvicorn.workers.UvicornWorker --bind 127.0.0.1:9001 --timeout 120 app.main:app
+```
+
+```nginx
+server {
+    listen 80;
+    server_name rag.example.org;
+
+    root /path/to/longreads-rag/frontend/dist;
+    index index.html;
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:9001/;   # trailing slash strips the /api prefix
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 180s;             # local LLM answers can take longer than nginx's 60 s default
+    }
+}
+```
+
+- nginx must be able to read `frontend/dist`; a home directory with mode `750` gives a 403.
+- Use HTTPS (e.g. certbot) before exposing the admin page: the password is sent at sign-in.
+- If the frontend is served from a different origin than the API, set `CORS_ORIGINS` on the API to that origin
+  (comma-separated for several). The default, `http://localhost:5173`, is the Vite dev server.
+
 ## Docker
 
 ```bash

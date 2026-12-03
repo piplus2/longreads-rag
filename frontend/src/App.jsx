@@ -3,7 +3,9 @@ import ReactMarkdown from "react-markdown";
 import Admin from "./Admin.jsx";
 import { useTheme } from "./theme.js";
 
-const API_URL = "http://localhost:8000";
+// Where the API lives. Set VITE_API_URL when building, e.g. "/api" when a
+// reverse proxy serves the frontend and the API from the same domain.
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
 // ── Mock data for demo mode (when API isn't running) ─────────────────────────
 const MOCK_RESPONSE = {
@@ -513,7 +515,7 @@ export default function App() {
     } catch (e) {
       setError(
         e.message.includes("fetch")
-          ? "Cannot reach API at localhost:8000. Enable Demo Mode to preview, or start the server with: uvicorn app.main:app --reload"
+          ? `Cannot reach the API at ${API_URL}. Enable Demo Mode to preview, or start the server with: uvicorn app.main:app --reload`
           : e.message,
       );
     } finally {
