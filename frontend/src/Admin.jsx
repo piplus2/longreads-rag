@@ -8,19 +8,25 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const SESSION_KEY = "longread_rag_admin_session";
 const POLL_MS = 2000;
 
+// Theme colours (defined in index.css for light and dark).
 const C = {
-  surface: "#0f172a",
-  border: "#1e293b",
-  text: "#e2e8f0",
-  textMuted: "#94a3b8",
-  textFaint: "#64748b",
-  label: "#475569",
-  accent: "#3b82f6",
-  good: "#4ade80",
-  bad: "#fca5a5",
+  surface: "var(--surface)",
+  surface2: "var(--surface-2)",
+  sunken: "var(--surface-sunken)",
+  border: "var(--border)",
+  text: "var(--text)",
+  textMuted: "var(--text-muted)",
+  textFaint: "var(--text-faint)",
+  label: "var(--text-label)",
+  accent: "var(--accent)", // marks: bars, buttons
+  accentText: "var(--accent-text)", // accent for small text
+  good: "var(--good)",
+  bad: "var(--bad)",
+  badSoft: "var(--bad-soft)",
+  badBorder: "var(--bad-border)",
 };
-const MONO = "'IBM Plex Mono', monospace";
-const SANS = "'IBM Plex Sans', sans-serif";
+const MONO = "var(--font-mono)";
+const SANS = "var(--font-sans)";
 
 // Returns the stored session, or null if there is none or it has expired.
 function loadSession() {
@@ -49,8 +55,8 @@ async function adminFetch(apiUrl, token, path, options = {}) {
 }
 
 const codeStyle = {
-  background: "#1e293b",
-  color: "#7dd3fc",
+  background: "var(--code-bg)",
+  color: "var(--code-text)",
   padding: "1px 6px",
   borderRadius: 4,
   fontFamily: MONO,
@@ -86,6 +92,7 @@ function Panel({ title, action, children }) {
         borderRadius: 10,
         padding: "18px 20px",
         marginBottom: 20,
+        boxShadow: "var(--shadow)",
       }}>
       <div
         style={{
@@ -99,7 +106,7 @@ function Panel({ title, action, children }) {
             margin: 0,
             fontSize: 11,
             fontWeight: 500,
-            color: C.accent,
+            color: C.accentText,
             fontFamily: MONO,
             letterSpacing: "0.08em",
           }}>
@@ -116,7 +123,7 @@ function StatTile({ label, value, sub }) {
   return (
     <div
       style={{
-        background: "#0a0f1a",
+        background: C.surface2,
         border: `1px solid ${C.border}`,
         borderRadius: 8,
         padding: "12px 14px",
@@ -159,8 +166,8 @@ function Button({ children, primary, ...props }) {
       className={primary ? "submit-btn" : "admin-btn"}
       {...props}
       style={{
-        background: primary ? "#1d4ed8" : "transparent",
-        color: primary ? "white" : C.textMuted,
+        background: primary ? C.accent : "transparent",
+        color: primary ? "var(--on-accent)" : C.textMuted,
         border: primary ? "none" : `1px solid ${C.border}`,
         borderRadius: 7,
         padding: "7px 14px",
@@ -255,7 +262,7 @@ function YearChart({ byYear }) {
               right: 0,
               fontSize: 12,
               color: C.text,
-              background: "#0a0f1a",
+              background: C.surface2,
               border: `1px solid ${C.border}`,
               borderRadius: 6,
               padding: "2px 8px",
@@ -347,7 +354,7 @@ function SourceBars({ bySource }) {
 
 const STATUS = {
   queued: { icon: "◌", label: "Queued", color: C.textMuted },
-  running: { icon: "◌", label: "Running", color: C.accent },
+  running: { icon: "◌", label: "Running", color: C.accentText },
   succeeded: { icon: "✓", label: "Succeeded", color: C.good },
   failed: { icon: "✕", label: "Failed", color: C.bad },
 };
@@ -409,8 +416,8 @@ function JobStatus({ job }) {
       {job.error && (
         <div
           style={{
-            background: "#1c0a0a",
-            border: "1px solid #7f1d1d",
+            background: C.badSoft,
+            border: `1px solid ${C.badBorder}`,
             borderRadius: 8,
             padding: "10px 12px",
             color: C.bad,
@@ -436,7 +443,7 @@ function JobStatus({ job }) {
           margin: 0,
           maxHeight: 220,
           overflow: "auto",
-          background: "#020817",
+          background: C.sunken,
           border: `1px solid ${C.border}`,
           borderRadius: 8,
           padding: "10px 12px",
@@ -461,7 +468,7 @@ function UpdatePanel({ job, lastUpdate, onStart, starting }) {
   const running = job && (job.status === "queued" || job.status === "running");
 
   const inputStyle = {
-    background: "#020817",
+    background: C.sunken,
     border: `1px solid ${C.border}`,
     borderRadius: 6,
     color: C.text,
@@ -595,7 +602,7 @@ function Login({ onSubmit, error, busy }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const inputStyle = {
-    background: "#020817",
+    background: C.sunken,
     border: `1px solid ${C.border}`,
     borderRadius: 7,
     color: C.text,
@@ -780,7 +787,6 @@ export default function Admin({ apiUrl }) {
     margin: "0 auto",
     padding: "32px 24px 0",
     animation: "fadeIn 0.4s ease",
-    textAlign: "left", // index.css centres #root content
   };
 
   if (!token)
@@ -824,8 +830,8 @@ export default function Admin({ apiUrl }) {
       {error && (
         <div
           style={{
-            background: "#1c0a0a",
-            border: "1px solid #7f1d1d",
+            background: C.badSoft,
+            border: `1px solid ${C.badBorder}`,
             borderRadius: 8,
             padding: 14,
             color: C.bad,

@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
 import Admin from "./Admin.jsx";
+import { useTheme } from "./theme.js";
 
 const API_URL = "http://localhost:8000";
 
@@ -72,14 +73,13 @@ const EXAMPLE_QUERIES = [
 
 function ScoreBar({ score }) {
   const pct = Math.round(score * 100);
-  const color = score > 0.85 ? "#4ade80" : score > 0.7 ? "#facc15" : "#94a3b8";
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
       <div
         style={{
           flex: 1,
           height: 4,
-          background: "#1e293b",
+          background: "var(--border)",
           borderRadius: 2,
           overflow: "hidden",
         }}>
@@ -87,14 +87,19 @@ function ScoreBar({ score }) {
           style={{
             width: `${pct}%`,
             height: "100%",
-            background: color,
+            background: "var(--accent)",
             borderRadius: 2,
             transition: "width 0.8s ease",
           }}
         />
       </div>
       <span
-        style={{ fontFamily: "monospace", fontSize: 11, color, minWidth: 36 }}>
+        style={{
+          fontFamily: "var(--font-mono)",
+          fontSize: 11,
+          color: "var(--text-muted)",
+          minWidth: 36,
+        }}>
         {score.toFixed(3)}
       </span>
     </div>
@@ -105,10 +110,11 @@ function SourceCard({ source, index, visible }) {
   return (
     <div
       style={{
-        background: "#0f172a",
-        border: "1px solid #1e293b",
+        background: "var(--surface)",
+        border: "1px solid var(--border)",
         borderRadius: 8,
         padding: "14px 16px",
+        boxShadow: "var(--shadow)",
         opacity: visible ? 1 : 0,
         transform: visible ? "translateY(0)" : "translateY(12px)",
         transition: `opacity 0.4s ease ${index * 0.08}s, transform 0.4s ease ${index * 0.08}s`,
@@ -123,9 +129,9 @@ function SourceCard({ source, index, visible }) {
         }}>
         <span
           style={{
-            background: "#1e3a5f",
-            color: "#60a5fa",
-            fontFamily: "monospace",
+            background: "var(--accent-soft)",
+            color: "var(--accent-text)",
+            fontFamily: "var(--font-mono)",
             fontSize: 11,
             padding: "2px 8px",
             borderRadius: 4,
@@ -140,12 +146,19 @@ function SourceCard({ source, index, visible }) {
               fontSize: 11,
               padding: "2px 7px",
               borderRadius: 4,
-              background: source.has_full ? "#14532d" : "#1c1917",
-              color: source.has_full ? "#4ade80" : "#78716c",
+              background: source.has_full
+                ? "var(--good-soft)"
+                : "var(--surface-2)",
+              color: source.has_full ? "var(--good)" : "var(--text-faint)",
             }}>
             {source.has_full ? "full text" : "abstract"}
           </span>
-          <span style={{ fontSize: 11, color: "#64748b", padding: "2px 0" }}>
+          <span
+            style={{
+              fontSize: 11,
+              color: "var(--text-faint)",
+              padding: "2px 0",
+            }}>
             {source.year}
           </span>
         </div>
@@ -153,14 +166,20 @@ function SourceCard({ source, index, visible }) {
       <p
         style={{
           margin: "0 0 8px",
-          color: "#e2e8f0",
-          fontSize: 13,
-          lineHeight: 1.5,
+          color: "var(--text)",
+          fontFamily: "var(--font-serif)",
+          fontSize: 15,
+          lineHeight: 1.45,
           fontWeight: 500,
         }}>
         {source.title}
       </p>
-      <p style={{ margin: "0 0 10px", color: "#64748b", fontSize: 12 }}>
+      <p
+        style={{
+          margin: "0 0 10px",
+          color: "var(--text-faint)",
+          fontSize: 12,
+        }}>
         {source.authors}
       </p>
       <ScoreBar score={source.score} />
@@ -178,9 +197,9 @@ function AnswerBlock({ text, visible }) {
         transform: visible ? "translateY(0)" : "translateY(8px)",
         transition: "opacity 0.5s ease, transform 0.5s ease",
         lineHeight: 1.75,
-        color: "#cbd5e1",
-        fontSize: 15,
-        textAlign: "left",
+        color: "var(--text-2)",
+        fontFamily: "var(--font-serif)",
+        fontSize: 16.5,
       }}>
       <ReactMarkdown
         components={{
@@ -188,14 +207,14 @@ function AnswerBlock({ text, visible }) {
             <p
               style={{
                 margin: "0 0 12px",
-                color: "#cbd5e1",
+                color: "var(--text-2)",
                 lineHeight: 1.75,
               }}>
               {children}
             </p>
           ),
           strong: ({ children }) => (
-            <strong style={{ color: "#e2e8f0", fontWeight: 600 }}>
+            <strong style={{ color: "var(--text)", fontWeight: 600 }}>
               {children}
             </strong>
           ),
@@ -210,18 +229,23 @@ function AnswerBlock({ text, visible }) {
             </ol>
           ),
           li: ({ children }) => (
-            <li style={{ color: "#cbd5e1", marginBottom: 4, lineHeight: 1.6 }}>
+            <li
+              style={{
+                color: "var(--text-2)",
+                marginBottom: 4,
+                lineHeight: 1.65,
+              }}>
               {children}
             </li>
           ),
           code: ({ children }) => (
             <code
               style={{
-                background: "#1e293b",
-                color: "#7dd3fc",
+                background: "var(--code-bg)",
+                color: "var(--code-text)",
                 padding: "1px 6px",
                 borderRadius: 4,
-                fontFamily: "monospace",
+                fontFamily: "var(--font-mono)",
                 fontSize: 13,
               }}>
               {children}
@@ -249,17 +273,167 @@ function Spinner({ position }) {
         style={{
           width: 36,
           height: 36,
-          border: "3px solid #1e293b",
-          borderTop: "3px solid #3b82f6",
+          border: "3px solid var(--border)",
+          borderTop: "3px solid var(--accent)",
           borderRadius: "50%",
           animation: "spin 0.8s linear infinite",
         }}
       />
-      <span style={{ color: "#475569", fontSize: 13, fontFamily: "monospace" }}>
+      <span
+        style={{
+          color: "var(--text-label)",
+          fontSize: 13,
+          fontFamily: "var(--font-mono)",
+        }}>
         {position > 0
           ? `${position} quer${position === 1 ? "y" : "ies"} ahead of yours…`
           : "retrieving · embedding · generating"}
       </span>
+    </div>
+  );
+}
+
+// Logo: four sequencing reads stacked like a pileup, one per nucleotide colour.
+function Logo() {
+  const reads = [
+    ["--nt-a", 3, 14],
+    ["--nt-c", 7, 13],
+    ["--nt-g", 2, 10],
+    ["--nt-t", 9, 12],
+  ];
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        width: 34,
+        height: 34,
+        background: "var(--surface)",
+        border: "1px solid var(--border)",
+        borderRadius: 8,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        boxShadow: "var(--shadow)",
+      }}>
+      <svg width="22" height="22" viewBox="0 0 22 22">
+        {reads.map(([color, x, w], i) => (
+          <line
+            key={color}
+            x1={x}
+            x2={x + w}
+            y1={4 + i * 4.7}
+            y2={4 + i * 4.7}
+            strokeWidth="2.6"
+            strokeLinecap="round"
+            style={{ stroke: `var(${color})` }}
+          />
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+// Decorative strip under the header: the pUC19 cloning site, coloured by base.
+const READ =
+  "GAATTCGAGCTCGGTACCCGGGGATCCTCTAGAGTCGACCTGCAGGCATGCAAGCTTGGCACTGGCCGTCGTTTTACAACGTCGTGACTGGGAAAACCCTGGCG".split(
+    "",
+  );
+const BASE_COLOR = { A: "--nt-a", C: "--nt-c", G: "--nt-g", T: "--nt-t" };
+
+function ReadStrip() {
+  return (
+    <svg
+      aria-hidden="true"
+      width="100%"
+      height="3"
+      viewBox={`0 0 ${READ.length} 1`}
+      preserveAspectRatio="none"
+      style={{ display: "block", opacity: 0.85 }}>
+      {READ.map((base, i) => (
+        <rect
+          key={i}
+          x={i}
+          width="0.86"
+          height="1"
+          style={{ fill: `var(${BASE_COLOR[base]})` }}
+        />
+      ))}
+    </svg>
+  );
+}
+
+const SunIcon = () => (
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    aria-hidden="true">
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+  </svg>
+);
+
+const MoonIcon = () => (
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true">
+    <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />
+  </svg>
+);
+
+function ThemeSwitch({ theme, onChange }) {
+  const option = (value, label, Icon) => {
+    const active = theme === value;
+    return (
+      <button
+        type="button"
+        aria-pressed={active}
+        aria-label={`${label} theme`}
+        title={`${label} theme`}
+        onClick={() => onChange(value)}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: 30,
+          height: 24,
+          border: "none",
+          borderRadius: 6,
+          cursor: "pointer",
+          background: active ? "var(--surface)" : "transparent",
+          color: active ? "var(--accent-text)" : "var(--text-label)",
+          boxShadow: active ? "var(--shadow)" : "none",
+        }}>
+        <Icon />
+      </button>
+    );
+  };
+  return (
+    <div
+      role="group"
+      aria-label="Colour theme"
+      className="theme-switch"
+      style={{
+        display: "flex",
+        gap: 2,
+        padding: 2,
+        background: "var(--surface-2)",
+        border: "1px solid var(--border)",
+        borderRadius: 8,
+      }}>
+      {option("light", "Light", SunIcon)}
+      {option("dark", "Dark", MoonIcon)}
     </div>
   );
 }
@@ -276,6 +450,7 @@ export default function App() {
   const [answerVisible, setAnswerVisible] = useState(false);
   const textareaRef = useRef(null);
   const [queuePosition, setQueuePosition] = useState(null);
+  const [theme, setTheme] = useTheme();
   const [view, setView] = useState(() =>
     window.location.hash === "#admin" ? "admin" : "search",
   );
@@ -357,135 +532,124 @@ export default function App() {
     <div
       style={{
         minHeight: "100vh",
-        background: "#020817",
-        fontFamily: "'IBM Plex Sans', 'Helvetica Neue', sans-serif",
-        color: "#e2e8f0",
+        color: "var(--text)",
         padding: "0 0 60px",
       }}>
-      <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap');
-        * { box-sizing: border-box; }
-        @keyframes spin { to { transform: rotate(360deg); } }
-        @keyframes fadeIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
-        ::-webkit-scrollbar { width: 6px; }
-        ::-webkit-scrollbar-track { background: #0f172a; }
-        ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 3px; }
-        textarea:focus { outline: none; }
-        .example-btn:hover { background: #1e293b !important; color: #93c5fd !important; }
-        .submit-btn:hover:not(:disabled) { background: #2563eb !important; }
-        .submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-        .admin-btn:hover:not(:disabled) { background: #1e293b !important; color: #e2e8f0 !important; }
-        .admin-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-      `}</style>
-
       {/* Header */}
-      <div
+      <header
         style={{
-          borderBottom: "1px solid #0f172a",
-          padding: "24px 40px",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          background: "#020817",
           position: "sticky",
           top: 0,
           zIndex: 10,
-          backdropFilter: "blur(8px)",
+          background: "var(--header-bg)",
+          backdropFilter: "blur(10px)",
+          transition: "var(--theme-fade)",
         }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-          <div
-            style={{
-              width: 32,
-              height: 32,
-              background: "linear-gradient(135deg, #1d4ed8, #0891b2)",
-              borderRadius: 8,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              fontSize: 16,
-            }}>
-            🧬
-          </div>
-          <div>
-            <div
-              style={{
-                fontWeight: 600,
-                fontSize: 15,
-                letterSpacing: "-0.01em",
-              }}>
-              LongRead<span style={{ color: "#3b82f6" }}>RAG</span>
-            </div>
-            <div
-              style={{
-                fontSize: 11,
-                color: "#475569",
-                fontFamily: "monospace",
-              }}>
-              ~3,000 papers · PubMed/PMC
-            </div>
-          </div>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
-          {view === "search" && (
-            <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                cursor: "pointer",
-                userSelect: "none",
-              }}>
-              <span
-                style={{
-                  fontSize: 12,
-                  color: "#475569",
-                  fontFamily: "monospace",
-                }}>
-                demo mode
-              </span>
+        <div
+          style={{
+            padding: "18px 40px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+            <Logo />
+            <div>
               <div
-                onClick={() => setDemoMode((d) => !d)}
                 style={{
-                  width: 36,
-                  height: 20,
-                  background: demoMode ? "#3b82f6" : "#1e293b",
-                  borderRadius: 10,
-                  position: "relative",
-                  transition: "background 0.2s",
-                  cursor: "pointer",
+                  fontFamily: "var(--font-serif)",
+                  fontWeight: 600,
+                  fontSize: 17,
+                  letterSpacing: "-0.01em",
                 }}>
-                <div
+                LongRead
+                <span
                   style={{
-                    position: "absolute",
-                    top: 2,
-                    left: demoMode ? 18 : 2,
-                    width: 16,
-                    height: 16,
-                    background: "white",
-                    borderRadius: 8,
-                    transition: "left 0.2s",
-                  }}
-                />
+                    color: "var(--accent-text)",
+                    fontFamily: "var(--font-mono)",
+                    fontWeight: 500,
+                    fontSize: 14,
+                    marginLeft: 2,
+                  }}>
+                  RAG
+                </span>
               </div>
-            </label>
-          )}
-          <a
-            href={view === "admin" ? "#" : "#admin"}
-            className="admin-btn"
-            style={{
-              fontSize: 12,
-              color: "#94a3b8",
-              fontFamily: "monospace",
-              textDecoration: "none",
-              border: "1px solid #1e293b",
-              borderRadius: 6,
-              padding: "4px 10px",
-            }}>
-            {view === "admin" ? "← search" : "admin"}
-          </a>
+              <div
+                style={{
+                  fontSize: 11,
+                  color: "var(--text-label)",
+                  fontFamily: "var(--font-mono)",
+                }}>
+                ~3,000 papers · PubMed/PMC
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
+            {view === "search" && (
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  cursor: "pointer",
+                  userSelect: "none",
+                }}>
+                <span
+                  style={{
+                    fontSize: 12,
+                    color: "var(--text-label)",
+                    fontFamily: "var(--font-mono)",
+                  }}>
+                  demo mode
+                </span>
+                <div
+                  onClick={() => setDemoMode((d) => !d)}
+                  style={{
+                    width: 36,
+                    height: 20,
+                    background: demoMode
+                      ? "var(--accent)"
+                      : "var(--border-strong)",
+                    borderRadius: 10,
+                    position: "relative",
+                    transition: "background 0.2s",
+                    cursor: "pointer",
+                  }}>
+                  <div
+                    style={{
+                      position: "absolute",
+                      top: 2,
+                      left: demoMode ? 18 : 2,
+                      width: 16,
+                      height: 16,
+                      background: "var(--surface)",
+                      borderRadius: 8,
+                      transition: "left 0.2s",
+                    }}
+                  />
+                </div>
+              </label>
+            )}
+            <a
+              href={view === "admin" ? "#" : "#admin"}
+              className="admin-btn"
+              style={{
+                fontSize: 12,
+                color: "var(--text-muted)",
+                fontFamily: "var(--font-mono)",
+                textDecoration: "none",
+                border: "1px solid var(--border)",
+                borderRadius: 6,
+                padding: "4px 10px",
+              }}>
+              {view === "admin" ? "← search" : "admin"}
+            </a>
+            <ThemeSwitch theme={theme} onChange={setTheme} />
+          </div>
         </div>
-      </div>
+        <ReadStrip />
+      </header>
 
       {view === "admin" ? (
         <Admin apiUrl={API_URL} />
@@ -494,13 +658,16 @@ export default function App() {
           style={{ maxWidth: 760, margin: "0 auto", padding: "40px 24px 0" }}>
           {/* Query box */}
           <div
+            className="query-box"
             style={{
-              background: "#0f172a",
-              border: "1px solid #1e293b",
+              background: "var(--surface)",
+              border: "1px solid var(--border)",
               borderRadius: 12,
               padding: 16,
               marginBottom: 16,
               animation: "fadeIn 0.4s ease",
+              boxShadow: "var(--shadow)",
+              transition: "var(--theme-fade)",
             }}>
             <textarea
               ref={textareaRef}
@@ -513,10 +680,10 @@ export default function App() {
                 width: "100%",
                 background: "transparent",
                 border: "none",
-                color: "#e2e8f0",
+                color: "var(--text)",
                 fontSize: 15,
                 resize: "none",
-                fontFamily: "'IBM Plex Sans', sans-serif",
+                fontFamily: "var(--font-sans)",
                 lineHeight: 1.6,
                 marginBottom: 12,
               }}
@@ -530,8 +697,8 @@ export default function App() {
               <span
                 style={{
                   fontSize: 11,
-                  color: "#334155",
-                  fontFamily: "monospace",
+                  color: "var(--text-hint)",
+                  fontFamily: "var(--font-mono)",
                 }}>
                 ↵ enter to submit · shift+↵ newline
               </span>
@@ -540,16 +707,16 @@ export default function App() {
                 onClick={() => submit()}
                 disabled={loading || !query.trim()}
                 style={{
-                  background: "#1d4ed8",
-                  color: "white",
+                  background: "var(--accent)",
+                  color: "var(--on-accent)",
                   border: "none",
                   borderRadius: 7,
                   padding: "8px 20px",
                   fontSize: 13,
-                  fontWeight: 500,
+                  fontWeight: 600,
                   cursor: "pointer",
                   transition: "background 0.15s",
-                  fontFamily: "'IBM Plex Sans', sans-serif",
+                  fontFamily: "var(--font-sans)",
                 }}>
                 {loading ? "Searching…" : "Ask"}
               </button>
@@ -562,9 +729,10 @@ export default function App() {
               <div
                 style={{
                   fontSize: 11,
-                  color: "#334155",
-                  fontFamily: "monospace",
+                  color: "var(--text-label)",
+                  fontFamily: "var(--font-mono)",
                   marginBottom: 10,
+                  letterSpacing: "0.08em",
                 }}>
                 EXAMPLE QUERIES
               </div>
@@ -578,16 +746,16 @@ export default function App() {
                       submit(q);
                     }}
                     style={{
-                      background: "#0a0f1a",
-                      border: "1px solid #1e293b",
+                      background: "var(--surface-2)",
+                      border: "1px solid var(--border)",
                       borderRadius: 7,
                       padding: "10px 14px",
-                      color: "#64748b",
+                      color: "var(--text-muted)",
                       fontSize: 13,
                       textAlign: "left",
                       cursor: "pointer",
                       transition: "all 0.15s",
-                      fontFamily: "'IBM Plex Sans', sans-serif",
+                      fontFamily: "var(--font-sans)",
                     }}>
                     {q}
                   </button>
@@ -603,13 +771,13 @@ export default function App() {
           {error && (
             <div
               style={{
-                background: "#1c0a0a",
-                border: "1px solid #7f1d1d",
+                background: "var(--bad-soft)",
+                border: "1px solid var(--bad-border)",
                 borderRadius: 8,
                 padding: 16,
-                color: "#fca5a5",
+                color: "var(--bad)",
                 fontSize: 13,
-                fontFamily: "monospace",
+                fontFamily: "var(--font-mono)",
                 lineHeight: 1.6,
               }}>
               {error}
@@ -622,17 +790,17 @@ export default function App() {
               {/* Query echo */}
               <div
                 style={{
-                  fontFamily: "monospace",
+                  fontFamily: "var(--font-mono)",
                   fontSize: 12,
-                  color: "#475569",
+                  color: "var(--text-muted)",
                   marginBottom: 20,
                   padding: "8px 12px",
-                  background: "#0a0f1a",
+                  background: "var(--surface-2)",
                   borderRadius: 6,
-                  borderLeft: "3px solid #1d4ed8",
+                  borderLeft: "3px solid var(--accent)",
                 }}>
                 query: {result.query}
-                <span style={{ float: "right", color: "#334155" }}>
+                <span style={{ float: "right", color: "var(--text-label)" }}>
                   {result.latency_ms}ms
                 </span>
               </div>
@@ -640,17 +808,18 @@ export default function App() {
               {/* Answer */}
               <div
                 style={{
-                  background: "#0f172a",
-                  border: "1px solid #1e293b",
+                  background: "var(--surface)",
+                  border: "1px solid var(--border)",
                   borderRadius: 10,
-                  padding: "20px 22px",
+                  padding: "22px 26px",
                   marginBottom: 24,
+                  boxShadow: "var(--shadow)",
                 }}>
                 <div
                   style={{
                     fontSize: 11,
-                    color: "#3b82f6",
-                    fontFamily: "monospace",
+                    color: "var(--accent-text)",
+                    fontFamily: "var(--font-mono)",
                     marginBottom: 14,
                     letterSpacing: "0.08em",
                   }}>
@@ -664,8 +833,8 @@ export default function App() {
                 <div
                   style={{
                     fontSize: 11,
-                    color: "#475569",
-                    fontFamily: "monospace",
+                    color: "var(--text-label)",
+                    fontFamily: "var(--font-mono)",
                     marginBottom: 12,
                     letterSpacing: "0.08em",
                   }}>
@@ -686,6 +855,7 @@ export default function App() {
 
               {/* New query */}
               <button
+                className="ghost-btn"
                 onClick={() => {
                   setResult(null);
                   setQuery("");
@@ -694,13 +864,13 @@ export default function App() {
                 style={{
                   marginTop: 28,
                   background: "transparent",
-                  border: "1px solid #1e293b",
+                  border: "1px solid var(--border)",
                   borderRadius: 7,
                   padding: "9px 18px",
-                  color: "#475569",
+                  color: "var(--text-muted)",
                   fontSize: 13,
                   cursor: "pointer",
-                  fontFamily: "'IBM Plex Sans', sans-serif",
+                  fontFamily: "var(--font-sans)",
                   transition: "all 0.15s",
                 }}>
                 ← New query
