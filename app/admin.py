@@ -4,11 +4,17 @@ admin.py
 Admin endpoints: index / corpus / query stats, and an incremental corpus update
 (fetch new papers from PubMed and optionally Europe PMC, then embed only those).
 
-Sign in with the account set by the ADMIN_USERNAME and ADMIN_PASSWORD env vars.
-If either is unset, admin mode is disabled (503). POST /admin/login returns a
-session token; every other route needs the header  Authorization: Bearer <token>.
-Sessions live in memory: they end on logout, after ADMIN_SESSION_HOURS
-(default 12) or when the server restarts.
+Sign in with the account in the admin secrets file, a TOML file with
+    username = "admin"
+    password = "choose-a-long-password"
+at the path in ADMIN_SECRETS_FILE (default ~/.config/longreads-rag/admin.toml).
+The file must be readable by its owner only (chmod 600). If it is missing,
+invalid or readable by others, admin mode is disabled (503) and the server log
+says why. The file is read on every admin request, so edits apply without a
+restart. POST /admin/login returns a session token; every other route needs the
+header  Authorization: Bearer <token>. Sessions live in memory: they end on
+logout, after ADMIN_SESSION_HOURS (default 12), when the username or password
+in the file changes, or when the server restarts.
 
 Endpoints:
     POST /admin/login      — {username, password} -> {token, username, expires_at}
@@ -19,17 +25,21 @@ Endpoints:
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
 import os
 import re
 import secrets
+import stat
 import statistics
 import threading
+import tomllib
 import uuid
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Literal
 
 import chromadb
@@ -60,18 +70,62 @@ MAX_LOG_LINES = 300
 SESSION_TTL = timedelta(hours=float(os.getenv("ADMIN_SESSION_HOURS", "12")))
 LOGIN_FAILURE_DELAY_S = 1.0  # slows down password guessing
 
-_sessions: dict[str, dict] = {}  # token -> {"username", "expires_at"}
+_sessions: dict[str, dict] = {}  # token -> {"username", "expires_at", "account"}
 _sessions_lock = threading.Lock()
 _bearer = HTTPBearer(auto_error=False)
 
 
+DEFAULT_SECRETS_FILE = "~/.config/longreads-rag/admin.toml"
+_ADMIN_DISABLED = "Admin mode is disabled: the admin secrets file is missing or invalid. See the server log."
+_last_problem: str | None = None  # log each configuration problem once, not on every request
+
+
+def _secrets_path() -> Path:
+    return Path(os.getenv("ADMIN_SECRETS_FILE") or DEFAULT_SECRETS_FILE).expanduser()
+
+
+def _disabled(problem: str) -> HTTPException:
+    global _last_problem
+    if problem != _last_problem:
+        logger.error(f"Admin mode disabled: {problem}")
+        _last_problem = problem
+    return HTTPException(503, _ADMIN_DISABLED)
+
+
 def _admin_account() -> tuple[str, str]:
-    username, password = os.getenv("ADMIN_USERNAME"), os.getenv("ADMIN_PASSWORD")
-    if not username or not password:
-        raise HTTPException(
-            503, "Admin mode is disabled. Set ADMIN_USERNAME and ADMIN_PASSWORD on the server to enable it."
-        )
+    """Username and password from the secrets file, or 503 if it can't be used."""
+    global _last_problem
+    path = _secrets_path()
+    try:
+        with open(path, "rb") as f:
+            # fstat on the open file, so the permissions checked are those of the file read.
+            mode = os.fstat(f.fileno()).st_mode
+            if not stat.S_ISREG(mode):
+                raise _disabled(f"{path} is not a regular file")
+            if mode & 0o077:
+                raise _disabled(
+                    f"{path} is accessible to other users (mode {stat.S_IMODE(mode):o}); run: chmod 600 {path}"
+                )
+            data = tomllib.load(f)
+    except FileNotFoundError:
+        raise _disabled(f"no admin secrets file at {path} (set ADMIN_SECRETS_FILE to use another path)")
+    except tomllib.TOMLDecodeError as e:
+        raise _disabled(f"{path} is not valid TOML: {e}")
+    except OSError as e:
+        raise _disabled(f"cannot read {path}: {e}")
+
+    username, password = data.get("username"), data.get("password")
+    if not isinstance(username, str) or not username or not isinstance(password, str) or not password:
+        raise _disabled(f'{path} must set both username = "..." and password = "..." as non-empty strings')
+    if _last_problem is not None:
+        logger.info(f"Admin mode enabled with the secrets file {path}")
+        _last_problem = None
     return username, password
+
+
+def _account_id(username: str, password: str) -> bytes:
+    """Fingerprint of the account, so sessions end when the username or password changes."""
+    return hashlib.sha256(f"{username}\0{password}".encode()).digest()
 
 
 def _same(a: str, b: str) -> bool:
@@ -79,16 +133,20 @@ def _same(a: str, b: str) -> bool:
 
 
 def require_admin(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> dict:
-    _admin_account()  # 503 if admin mode is off, even for a token issued earlier
+    account = _account_id(*_admin_account())  # 503 if admin mode is off, even for a token issued earlier
     unauthorized = HTTPException(401, "Not signed in or session expired", headers={"WWW-Authenticate": "Bearer"})
     if credentials is None:
         raise unauthorized
     with _sessions_lock:
         session = _sessions.get(credentials.credentials)
-        if session is None or session["expires_at"] <= datetime.now(timezone.utc):
+        if (
+            session is None
+            or session["expires_at"] <= datetime.now(timezone.utc)
+            or not secrets.compare_digest(session["account"], account)
+        ):
             _sessions.pop(credentials.credentials, None)
             raise unauthorized
-    return {**session, "token": credentials.credentials}
+    return {"username": session["username"], "expires_at": session["expires_at"], "token": credentials.credentials}
 
 
 class LoginRequest(BaseModel):
@@ -115,7 +173,11 @@ async def login(req: LoginRequest):
     with _sessions_lock:
         for t in [t for t, s in _sessions.items() if s["expires_at"] <= now]:
             del _sessions[t]
-        _sessions[token] = {"username": username, "expires_at": now + SESSION_TTL}
+        _sessions[token] = {
+            "username": username,
+            "expires_at": now + SESSION_TTL,
+            "account": _account_id(username, password),
+        }
     logger.info(f"Admin {username!r} signed in")
     return {"token": token, "username": username, "expires_at": (now + SESSION_TTL).isoformat()}
 

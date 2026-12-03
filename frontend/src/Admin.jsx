@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 // Admin page: index / corpus / query stats, and a form that fetches new papers
 // and adds them to the ChromaDB index. Talks to the /admin/* API routes.
-// Signing in (ADMIN_USERNAME / ADMIN_PASSWORD on the server) returns a session
+// Signing in (account from the admin secrets file on the server) returns a session
 // token; only that token is kept in the browser, never the password.
 
 const SESSION_KEY = "longread_rag_admin_session";

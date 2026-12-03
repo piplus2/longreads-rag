@@ -24,11 +24,11 @@ RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTr
 # Ollama host: override with -e OLLAMA_HOST=http://host.docker.internal:11434
 ENV OLLAMA_HOST=http://host.docker.internal:11434
 
-# Admin page: stays disabled until ADMIN_PASSWORD is also set.
-# Pass ADMIN_PASSWORD (and ENTREZ_EMAIL, the contact NCBI asks for when
-# fetching papers) at run time with -e or --env-file. Never set them here:
-# ENV values are stored in the image.
-ENV ADMIN_USERNAME=admin \
+# Admin page: reads its account from a TOML secrets file (mode 600), mounted at
+# run time with  -v ~/.config/longreads-rag/admin.toml:/run/secrets/admin.toml:ro
+# Pass ENTREZ_EMAIL (the contact NCBI asks for when fetching papers) with -e or
+# --env-file. Never put secrets here or COPY them in: the image would keep them.
+ENV ADMIN_SECRETS_FILE=/run/secrets/admin.toml \
     ADMIN_SESSION_HOURS=12
 
 EXPOSE 8000

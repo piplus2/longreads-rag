@@ -7,3 +7,4 @@ data/chromadb
 __pycache__
 **/__pycache__
 *.pyc
+admin.toml

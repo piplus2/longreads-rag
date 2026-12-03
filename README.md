@@ -138,11 +138,23 @@ npm run dev   # http://localhost:5173
 The frontend has an admin page (header → **admin**, or `http://localhost:5173/#admin`) that shows
 index, corpus and query stats and can fetch new papers into the index without a full rebuild.
 
+The admin account lives in a TOML file that only you can read. Create it with mode 600 before writing the
+password into it:
+
 ```bash
-export ADMIN_USERNAME="admin"
-export ADMIN_PASSWORD="choose-a-long-password"   # admin endpoints return 503 until both are set
+mkdir -p ~/.config/longreads-rag
+install -m 600 /dev/null ~/.config/longreads-rag/admin.toml   # empty file, mode 600
+cat > ~/.config/longreads-rag/admin.toml <<'TOML'
+username = "admin"
+password = "choose-a-long-password"
+TOML
 uvicorn app.main:app --reload
 ```
+
+The server looks for `~/.config/longreads-rag/admin.toml` (`~` is the home of the user running the API). To keep
+it elsewhere, set `ADMIN_SECRETS_FILE=/path/to/admin.toml`. Admin mode stays off (503) while the file is missing,
+invalid, or readable by anyone but its owner, and the server log says which and how to fix it. The file is read
+on every admin request, so a new password applies without a restart and signs out existing sessions.
 
 Sign in on the admin page with that username and password. The browser keeps only a session token,
 which expires after 12 hours (`ADMIN_SESSION_HOURS`), on sign-out, or when the server restarts.
@@ -200,18 +212,6 @@ server {
 }
 ```
 
-- nginx must be able to read `frontend/dist`; a home directory with mode `750` gives a 403.
-- Use HTTPS (e.g. certbot) before exposing the admin page: the password is sent at sign-in.
-- If the frontend is served from a different origin than the API, set `CORS_ORIGINS` on the API to that origin
-  (comma-separated for several). The default, `http://localhost:5173`, is the Vite dev server.
-
-## Docker
-
-```bash
-docker build -t longread-rag .
-
-# Mount your data directory so the index persists
-docker run -p 8000:8000 \
 To serve the app under a path such as `https://host/rag-app/` (for example next to other sites on one server),
 set `VITE_BASE` as well when building, and point the API URL at the matching path:
 
@@ -235,19 +235,33 @@ location /rag-app/ {
 Without `VITE_BASE` the page loads its scripts from `/assets/…` at the site root and stays blank under a subpath.
 Both variables can also go in `frontend/.env.production.local` instead of the command line.
 
+- nginx must be able to read `frontend/dist`; a home directory with mode `750` gives a 403.
+- Use HTTPS (e.g. certbot) before exposing the admin page: the password is sent at sign-in.
+- If the frontend is served from a different origin than the API, set `CORS_ORIGINS` on the API to that origin
+  (comma-separated for several). The default, `http://localhost:5173`, is the Vite dev server.
+
+## Docker
+
+```bash
+docker build -t longread-rag .
+
+# Mount your data directory so the index persists
+docker run -p 8000:8000 \
   --network host \
   -v $(pwd)/data:/app/data \
   -e OLLAMA_HOST=http://172.17.0.1:11434 \
+  -v ~/.config/longreads-rag/admin.toml:/run/secrets/admin.toml:ro \
   --env-file .env \
   longread-rag
 ```
 
-`.env` holds the secrets for the admin page and stays out of the image (it is in `.dockerignore`):
+The admin secrets file (see [Admin mode](#admin-mode)) is mounted read-only at `/run/secrets/admin.toml`, where
+the image expects it; it keeps its mode 600 inside the container. `.env` holds the NCBI contact and stays out of
+the image (it is in `.dockerignore`):
 
 ```bash
-ADMIN_PASSWORD=choose-a-long-password
 ENTREZ_EMAIL=your@email.com
-# Optional: ADMIN_USERNAME (default admin), ADMIN_SESSION_HOURS (default 12)
+# Optional: ADMIN_SESSION_HOURS (default 12)
 ```
 
 The image also sets `EMBED_MODEL`, `CHUNK_SIZE` and `CHUNK_OVERLAP` to the `src.index` defaults; override them

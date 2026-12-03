@@ -222,3 +222,5 @@ data/chromadb/
 data/raw/
 mlruns/
 mlflow.db
+# Admin secrets file (keep it outside the repo, e.g. ~/.config/longreads-rag/)
+admin.toml
