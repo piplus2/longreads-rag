@@ -219,5 +219,6 @@ __marimo__/
 
 
 data/chromadb/
+data/raw/
 mlruns/
 mlflow.db
