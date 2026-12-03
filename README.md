@@ -21,23 +21,32 @@ src/index.py        ← chunk → embed (BAAI/bge-small-en-v1.5) → ChromaDB co
 src/rag.py          ← retrieve top-k chunks → build prompt → LLM answer
          │
          ▼
-app/main.py         ← FastAPI: POST /ask  GET /health  GET /stats  /admin/*
+app/main.py         ← FastAPI: POST /ask  GET /health /stats /queue  /admin/*
          │           ← MLflow tracks every query + latency
          ▼
-frontend/           ← React/Vite UI (dark theme, demo mode, animated sources)
+frontend/           ← React/Vite UI (light/dark themes, demo mode, admin page)
 ```
+
+## Requirements
+
+- Python 3.11+
+- [Ollama](https://ollama.com) with `llama3.1:8b` for the API (the CLI can also use Claude or OpenAI, see
+  [LLM backends](#llm-backends))
+- Node.js 20.19+ (or 22.12+), only to run or build the frontend
+- Optional: an NVIDIA GPU for faster embedding (`--device cuda`)
 
 ## Quickstart
 
 ```bash
-# 1. Install
+# 1. Install into a virtual environment
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 # 2. Set your email for NCBI (required by their API policy)
 export ENTREZ_EMAIL="your@email.com"
 
-# 3. Set your LLM API key (skip if using Ollama)
-export ANTHROPIC_API_KEY="sk-..."   # or OPENAI_API_KEY
+# 3. Pull the local model the API uses (or set ANTHROPIC_API_KEY / OPENAI_API_KEY for the CLI)
+ollama pull llama3.1:8b
 
 # 4. Fetch papers (~3000 abstracts, +full text where available)
 python -m src.fetch --fetch_full
@@ -52,15 +61,12 @@ python -m src.index --device cuda
 python -m src.index --reset --device cuda
 
 # 6. Try a query from the CLI
-python -m src.rag --query "What are the main error modes of Oxford Nanopore sequencing?"
+python -m src.rag --llm ollama --query "What are the main error modes of Oxford Nanopore sequencing?"
 
-# 7. Start the API
-uvicorn app.main:app --reload
+# 7. Start the API (from the repo root)
+uvicorn app.main:app --reload       # http://localhost:8000, docs at /docs
 
 # 8. Start the frontend (separate terminal)
-npm create vite@latest frontend -- --template react
-# Replace the App.jsx from frontend/src
-# then start the frontend
 cd frontend && npm install && npm run dev
 # Open http://localhost:5173
 
@@ -71,11 +77,12 @@ MLFLOW_ALLOW_FILE_STORE=true mlflow ui
 
 ## LLM backends
 
-The RAG pipeline supports three backends, selected via `--llm`:
+The RAG pipeline supports three backends. The API always uses Ollama (`get_rag()` in `app/main.py`); the
+`src.rag` CLI picks one with `--llm` and defaults to `anthropic`.
 
 | Backend          | Flag              | Requirement                                                     |
 | ---------------- | ----------------- | --------------------------------------------------------------- |
-| Ollama (default) | `--llm ollama`    | `ollama pull llama3.1:8b`                                       |
+| Ollama           | `--llm ollama`    | `ollama pull llama3.1:8b`; `OLLAMA_HOST` if not on localhost    |
 | Anthropic Claude | `--llm anthropic` | `ANTHROPIC_API_KEY` + uncomment `anthropic` in requirements.txt |
 | OpenAI           | `--llm openai`    | `OPENAI_API_KEY` + uncomment `openai` in requirements.txt       |
 
@@ -91,7 +98,19 @@ python -m src.rag --query "..." --llm anthropic
 python -m src.rag --query "..." --llm openai
 ```
 
-## Example API usage
+## API
+
+| Endpoint      | Description                                                      |
+| ------------- | ---------------------------------------------------------------- |
+| `POST /ask`   | `{query, top_k}` (top_k 1–20, default 5) → answer with sources   |
+| `GET /health` | `{status, index_ready}`                                          |
+| `GET /stats`  | Number of vectors in the index                                   |
+| `GET /queue`  | Queries waiting and in progress                                  |
+| `/admin/*`    | Admin stats and corpus updates, see [Admin mode](#admin-mode)    |
+
+Interactive docs are at `http://localhost:8000/docs`.
+
+### Example
 
 ```bash
 curl -X POST http://localhost:8000/ask \
@@ -122,16 +141,21 @@ Response:
 
 A React/Vite single-page app at `frontend/` connects to the FastAPI backend.
 
-- Dark theme, keyboard-first (Enter to submit)
-- Demo mode — toggle in the header to preview with mock data (no API required)
-- Animated source cards with cosine similarity score bars
-- Example query buttons for quick exploration
+- Light ("lab notebook") and dark ("darkroom") themes: follows the system setting until you pick one in the header
+- Keyboard-first: Enter submits, Shift+Enter adds a line
+- Demo mode: toggle in the header to preview with mock data (no API required)
+- Source cards with cosine similarity score bars, and example queries to start from
+- Admin page at `#admin` (see below)
 
 ```bash
 cd frontend
 npm install
-npm run dev   # http://localhost:5173
+npm run dev   # http://localhost:5173, talks to the API at http://localhost:8000
 ```
+
+Two build-time variables change where the app expects things: `VITE_API_URL` (the API, default
+`http://localhost:8000`) and `VITE_BASE` (the URL path the app is served from, default `/`). See
+[Deploying behind a reverse proxy](#deploying-behind-a-reverse-proxy).
 
 ## Admin mode
 
@@ -292,24 +316,32 @@ automatically; to move to SQLite instead, run `mlflow migrate-filestore` and set
 | PubMed Central  | full text where open-access | `--fetch_full`         |
 | Europe PMC      | ~1,000 additional papers    | `--include_europe_pmc` |
 
+`python -m src.fetch` rewrites `data/raw/papers.json` from scratch, dropping papers added from the admin page unless
+the new search finds them too. Chunk IDs depend on each paper's position in that file, so after a fresh fetch
+rebuild the index with `python -m src.index --reset`. To add new papers to an existing corpus, use the admin page.
+
 ## Project structure
 
 ```
-longread_rag/
+longreads-rag/
 ├── src/
-│   ├── fetch.py        # PubMed/PMC/Europe PMC data collection
-│   ├── index.py        # Chunking, embedding, ChromaDB
-│   └── rag.py          # Retrieval + generation pipeline
+│   ├── fetch.py            # PubMed/PMC/Europe PMC data collection
+│   ├── index.py            # Chunking, embedding, ChromaDB
+│   └── rag.py              # Retrieval + generation pipeline
 ├── app/
-│   ├── main.py         # FastAPI endpoints
-│   └── admin.py        # Admin stats + incremental corpus update
+│   ├── main.py             # FastAPI endpoints
+│   └── admin.py            # Admin sign-in, stats + incremental corpus update
 ├── frontend/
+│   ├── index.html          # Applies the saved theme before first paint
+│   ├── vite.config.js      # VITE_BASE (URL subpath)
 │   └── src/
-│       ├── App.jsx     # React/Vite UI
-│       └── Admin.jsx   # Admin page
-├── data/
-│   ├── raw/            # papers.json (gitignored)
-│   └── chromadb/       # ChromaDB collection (gitignored)
+│       ├── App.jsx         # Main UI
+│       ├── Admin.jsx       # Admin page
+│       ├── theme.js        # Light/dark theme hook
+│       └── index.css       # Theme colours and shared styles
+├── data/                   # gitignored
+│   ├── raw/                # papers.json, update_state.json
+│   └── chromadb/           # ChromaDB collection
 ├── Dockerfile
 ├── requirements.txt
 └── README.md
