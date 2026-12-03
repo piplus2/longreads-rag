@@ -212,6 +212,29 @@ docker build -t longread-rag .
 
 # Mount your data directory so the index persists
 docker run -p 8000:8000 \
+To serve the app under a path such as `https://host/rag-app/` (for example next to other sites on one server),
+set `VITE_BASE` as well when building, and point the API URL at the matching path:
+
+```bash
+cd frontend && VITE_BASE=/rag-app/ VITE_API_URL=/rag-app/api npm run build
+```
+
+```nginx
+location /rag-app/api/ {
+    proxy_pass http://127.0.0.1:9001/;       # trailing slash strips the /rag-app/api prefix
+    proxy_set_header Host $host;
+    proxy_read_timeout 180s;
+}
+
+location /rag-app/ {
+    alias /path/to/longreads-rag/frontend/dist/;   # trailing slash required with alias
+    try_files $uri $uri/ /rag-app/index.html;
+}
+```
+
+Without `VITE_BASE` the page loads its scripts from `/assets/…` at the site root and stays blank under a subpath.
+Both variables can also go in `frontend/.env.production.local` instead of the command line.
+
   --network host \
   -v $(pwd)/data:/app/data \
   -e OLLAMA_HOST=http://172.17.0.1:11434 \
